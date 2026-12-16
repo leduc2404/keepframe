@@ -1,0 +1,235 @@
+import type { ConversationSummary, FriendRecord, MomentItem, UserProfile } from "@keepframe/core";
+import Dexie, { type Table } from "dexie";
+import { toValidDate } from "./media-utils.ts";
+
+/** Hard LRU cap per signed-in user so local IndexedDB never grows unbounded (< 1 MB). */
+export const MAX_CACHED_MOMENTS_PER_USER = 300;
+
+export interface CachedMomentRow {
+  momentUid: string;
+  ownerUid: string;
+  userUid: string;
+  createdAtMs: number;
+  data: MomentItem;
+}
+
+export interface CachedFriendRow {
+  uid: string;
+  ownerUid: string;
+  displayName: string;
+  data: FriendRecord;
+}
+
+export interface CachedConversationRow {
+  conversationId: string;
+  ownerUid: string;
+  updatedAtMs: number;
+  data: ConversationSummary;
+}
+
+export interface CachedMetaRow {
+  key: string;
+  value: unknown;
+}
+
+export interface OfflineCacheStats {
+  momentCount: number;
+  friendCount: number;
+  conversationCount: number;
+  estimatedKb: number;
+}
+
+class LocketCacheDatabase extends Dexie {
+  public moments!: Table<CachedMomentRow, string>;
+  public friends!: Table<CachedFriendRow, string>;
+  public conversations!: Table<CachedConversationRow, string>;
+  public meta!: Table<CachedMetaRow, string>;
+
+  constructor() {
+    super("keepframe_cache_v1");
+    this.version(1).stores({
+      moments: "momentUid, ownerUid, userUid, createdAtMs, [ownerUid+createdAtMs]",
+      friends: "uid, ownerUid, displayName",
+      conversations: "conversationId, ownerUid, updatedAtMs",
+      meta: "key",
+    });
+  }
+}
+
+export const cacheDb = new LocketCacheDatabase();
+
+/**
+ * Pure helper selecting the primary keys of stale moments exceeding `maxKeep`
+ * (sorted newest-first by `createdAtMs`).
+ */
+export function selectStaleMomentUids(
+  entries: readonly { momentUid: string; createdAtMs: number }[],
+  maxKeep = MAX_CACHED_MOMENTS_PER_USER,
+): string[] {
+  if (entries.length <= maxKeep) return [];
+  const sorted = [...entries].sort((a, b) => b.createdAtMs - a.createdAtMs);
+  return sorted.slice(maxKeep).map((e) => e.momentUid);
+}
+
+export async function saveCachedMoments(ownerUid: string, items: MomentItem[]): Promise<void> {
+  if (items.length === 0) return;
+  const rows: CachedMomentRow[] = items.map((item) => {
+    const valid = toValidDate(item.createdAt) ?? toValidDate(item.createdAtIso);
+    return {
+      momentUid: item.momentUid,
+      ownerUid,
+      userUid: item.userUid,
+      createdAtMs: valid ? valid.getTime() : 0,
+      data: item,
+    };
+  });
+  await cacheDb.transaction("rw", cacheDb.moments, async () => {
+    await cacheDb.moments.bulkPut(rows);
+
+    // Auto-prune oldest rows beyond MAX_CACHED_MOMENTS_PER_USER using compound index
+    const total = await cacheDb.moments
+      .where("[ownerUid+createdAtMs]")
+      .between([ownerUid, Dexie.minKey], [ownerUid, Dexie.maxKey])
+      .count();
+
+    if (total > MAX_CACHED_MOMENTS_PER_USER) {
+      const excess = total - MAX_CACHED_MOMENTS_PER_USER;
+      const staleKeys = await cacheDb.moments
+        .where("[ownerUid+createdAtMs]")
+        .between([ownerUid, Dexie.minKey], [ownerUid, Dexie.maxKey])
+        .limit(excess)
+        .primaryKeys();
+      if (staleKeys.length > 0) {
+        await cacheDb.moments.bulkDelete(staleKeys);
+      }
+    }
+  });
+}
+
+export async function loadCachedMoments(ownerUid: string, limit = 120): Promise<MomentItem[]> {
+  const rows = await cacheDb.moments
+    .where("[ownerUid+createdAtMs]")
+    .between([ownerUid, Dexie.minKey], [ownerUid, Dexie.maxKey])
+    .reverse()
+    .limit(limit)
+    .toArray();
+  return rows.map((r) => hydrateMomentDates(r.data));
+}
+
+export async function deleteCachedMoment(momentUid: string): Promise<void> {
+  await cacheDb.moments.delete(momentUid);
+}
+
+export async function saveCachedFriends(ownerUid: string, friends: FriendRecord[]): Promise<void> {
+  const rows: CachedFriendRow[] = friends.map((f) => ({
+    uid: f.uid,
+    ownerUid,
+    displayName: f.profile?.displayName ?? f.uid,
+    data: f,
+  }));
+  await cacheDb.transaction("rw", cacheDb.friends, async () => {
+    await cacheDb.friends.where("ownerUid").equals(ownerUid).delete();
+    if (rows.length > 0) {
+      await cacheDb.friends.bulkPut(rows);
+    }
+  });
+}
+
+export async function loadCachedFriends(ownerUid: string): Promise<FriendRecord[]> {
+  const rows = await cacheDb.friends.where("ownerUid").equals(ownerUid).toArray();
+  return rows.map((r) => r.data);
+}
+
+export async function saveCachedProfile(ownerUid: string, profile: UserProfile): Promise<void> {
+  await cacheDb.meta.put({ key: `profile:${ownerUid}`, value: profile });
+}
+
+export async function loadCachedProfile(ownerUid: string): Promise<UserProfile | null> {
+  const row = await cacheDb.meta.get(`profile:${ownerUid}`);
+  return (row?.value as UserProfile | undefined) ?? null;
+}
+
+export async function saveCachedConversations(
+  ownerUid: string,
+  convs: ConversationSummary[],
+): Promise<void> {
+  const rows: CachedConversationRow[] = convs.map((c) => {
+    const valid = toValidDate(c.latestMessage.createdAt);
+    return {
+      conversationId: c.conversationId,
+      ownerUid,
+      updatedAtMs: valid ? valid.getTime() : 0,
+      data: c,
+    };
+  });
+  await cacheDb.transaction("rw", cacheDb.conversations, async () => {
+    await cacheDb.conversations.where("ownerUid").equals(ownerUid).delete();
+    if (rows.length > 0) {
+      await cacheDb.conversations.bulkPut(rows);
+    }
+  });
+}
+
+export async function loadCachedConversations(ownerUid: string): Promise<ConversationSummary[]> {
+  const rows = await cacheDb.conversations.where("ownerUid").equals(ownerUid).toArray();
+  rows.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  return rows.map((r) => ({
+    ...r.data,
+    latestMessage: {
+      ...r.data.latestMessage,
+      createdAt: toValidDate(r.data.latestMessage.createdAt),
+    },
+  }));
+}
+
+export async function getOfflineCacheStats(ownerUid: string): Promise<OfflineCacheStats> {
+  const [momentCount, friendCount, conversationCount] = await Promise.all([
+    cacheDb.moments
+      .where("[ownerUid+createdAtMs]")
+      .between([ownerUid, Dexie.minKey], [ownerUid, Dexie.maxKey])
+      .count(),
+    cacheDb.friends.where("ownerUid").equals(ownerUid).count(),
+    cacheDb.conversations.where("ownerUid").equals(ownerUid).count(),
+  ]);
+  // ~1.4 KB per cached moment metadata, ~0.5 KB per friend, ~0.8 KB per conversation summary
+  const estimatedKb = Math.round(momentCount * 1.4 + friendCount * 0.5 + conversationCount * 0.8);
+  return { momentCount, friendCount, conversationCount, estimatedKb };
+}
+
+export async function clearUserOfflineCache(ownerUid: string): Promise<void> {
+  await cacheDb.transaction(
+    "rw",
+    [cacheDb.moments, cacheDb.friends, cacheDb.conversations, cacheDb.meta],
+    async () => {
+      await cacheDb.moments.where("ownerUid").equals(ownerUid).delete();
+      await cacheDb.friends.where("ownerUid").equals(ownerUid).delete();
+      await cacheDb.conversations.where("ownerUid").equals(ownerUid).delete();
+      await cacheDb.meta.delete(`profile:${ownerUid}`);
+    },
+  );
+}
+
+export async function clearAllOfflineCache(): Promise<void> {
+  await cacheDb.transaction(
+    "rw",
+    [cacheDb.moments, cacheDb.friends, cacheDb.conversations, cacheDb.meta],
+    async () => {
+      await cacheDb.moments.clear();
+      await cacheDb.friends.clear();
+      await cacheDb.conversations.clear();
+      await cacheDb.meta.clear();
+    },
+  );
+}
+
+/**
+ * Re-hydrates JSON-serialized `MomentItem` dates back into real `Date` instances.
+ */
+export function hydrateMomentDates(item: MomentItem): MomentItem {
+  const createdAt = toValidDate(item.createdAt) ?? toValidDate(item.createdAtIso);
+  return {
+    ...item,
+    createdAt,
+    createdAtIso: item.createdAtIso ?? (createdAt ? createdAt.toISOString() : null),
+  };
+}
