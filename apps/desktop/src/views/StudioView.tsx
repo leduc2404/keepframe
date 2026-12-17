@@ -207,7 +207,7 @@ export function StudioView({ onPosted }: { onPosted: () => void }) {
     ctx.drawImage(videoEl, sx, sy, side, side, 0, 0, side, side);
 
     const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob((b) => resolve(b), "image/webp", 0.9),
+      canvas.toBlob((b) => resolve(b), "image/png"),
     );
     if (blob) {
       await processImageBlob(blob);
@@ -222,6 +222,13 @@ export function StudioView({ onPosted }: { onPosted: () => void }) {
       return;
     }
 
+    if (typeof MediaRecorder === "undefined") {
+      setErrorMsg(
+        "WebView trên hệ thống hiện tại chưa hỗ trợ quay video trực tiếp. Bạn vẫn có thể chụp ảnh webcam hoặc chọn file video để nén bằng FFmpeg.",
+      );
+      return;
+    }
+
     const chunks: Blob[] = [];
     const candidates = [
       "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
@@ -229,14 +236,25 @@ export function StudioView({ onPosted }: { onPosted: () => void }) {
       "video/webm;codecs=vp9",
       "video/webm",
     ];
-    const mimeType = candidates.find((t) => MediaRecorder.isTypeSupported(t)) ?? "video/webm";
-    const codecLabel = mimeType.includes("mp4") ? "mp4" : "webm";
-    const recorder = new MediaRecorder(streamRef.current, { mimeType });
+    const supportedType = candidates.find((t) => MediaRecorder.isTypeSupported(t));
+    const codecLabel = supportedType?.includes("mp4") ? "mp4" : "webm";
+    let recorder: MediaRecorder;
+    try {
+      recorder = supportedType
+        ? new MediaRecorder(streamRef.current, { mimeType: supportedType })
+        : new MediaRecorder(streamRef.current);
+    } catch (err) {
+      setErrorMsg(
+        `Không thể khởi chạy bộ quay video: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return;
+    }
+    const effectiveMime = recorder.mimeType || supportedType || "video/webm";
     recorder.ondataavailable = (ev) => {
       if (ev.data.size > 0) chunks.push(ev.data);
     };
     recorder.onstop = async () => {
-      const blob = new Blob(chunks, { type: mimeType });
+      const blob = new Blob(chunks, { type: effectiveMime });
       const rawBytes = new Uint8Array(await blob.arrayBuffer());
       if (rawBytes.byteLength > LOCKET_MAX_VIDEO_BYTES) {
         setErrorMsg(

@@ -10,6 +10,7 @@ use tokio::process::Command;
 use crate::http::HttpState;
 
 const TARGET_VIDEO_BYTES: f64 = 5_650_000.0;
+const MAX_INPUT_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,11 +30,106 @@ pub struct CompressedVideoResult {
 }
 
 fn resolve_ffmpeg_bin() -> String {
-    let win_default = Path::new(r"C:\ffmpeg\bin\ffmpeg.exe");
-    if win_default.exists() {
-        return win_default.to_string_lossy().to_string();
+    if let Ok(custom) = std::env::var("KEEPFRAME_FFMPEG_PATH") {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() && Path::new(trimmed).exists() {
+            return trimmed.to_string();
+        }
     }
+
+    #[cfg(target_os = "windows")]
+    let candidates: &[&str] = &[r"C:\ffmpeg\bin\ffmpeg.exe"];
+
+    #[cfg(target_os = "linux")]
+    let candidates: &[&str] = &["/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/snap/bin/ffmpeg"];
+
+    #[cfg(target_os = "macos")]
+    let candidates: &[&str] = &[
+        "/opt/homebrew/bin/ffmpeg",
+        "/usr/local/bin/ffmpeg",
+        "/usr/bin/ffmpeg",
+    ];
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+    let candidates: &[&str] = &[];
+
+    for candidate in candidates {
+        if Path::new(candidate).exists() {
+            return (*candidate).to_string();
+        }
+    }
+
     "ffmpeg".to_string()
+}
+
+fn format_ffmpeg_missing_error(ffmpeg_bin: &str, err: &std::io::Error) -> String {
+    #[cfg(target_os = "linux")]
+    {
+        format!(
+            "Không thể chạy FFmpeg ({ffmpeg_bin}): {err}. Trên Ubuntu/Debian, hãy cài đặt bằng lệnh: sudo apt install ffmpeg"
+        )
+    }
+    #[cfg(target_os = "macos")]
+    {
+        format!(
+            "Không thể chạy FFmpeg ({ffmpeg_bin}): {err}. Trên macOS, hãy cài đặt bằng lệnh: brew install ffmpeg"
+        )
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        format!(
+            "Không thể chạy FFmpeg ({ffmpeg_bin}): {err}. Hãy cài FFmpeg vào PATH hoặc đặt tại C:\\ffmpeg\\bin\\ffmpeg.exe."
+        )
+    }
+}
+
+/// Decodes PNG/JPEG bytes and encodes them as real lossy WebP via libwebp.
+/// Used automatically on WebKit (WebKitGTK on Ubuntu & WKWebView on macOS), where
+/// `canvas.toBlob("image/webp")` silently falls back to uncompressed PNG.
+fn transcode_image_bytes_to_webp(input_bytes: &[u8], quality: f32) -> Result<Vec<u8>, String> {
+    if input_bytes.is_empty() {
+        return Err("Dữ liệu ảnh đầu vào rỗng.".to_string());
+    }
+    if input_bytes.len() > MAX_INPUT_IMAGE_BYTES {
+        return Err("Ảnh đầu vào vượt quá giới hạn 32 MB.".to_string());
+    }
+
+    let img = image::load_from_memory(input_bytes)
+        .map_err(|e| format!("Không thể giải mã ảnh đầu vào: {e}"))?;
+    let rgba = img.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    if width == 0 || height == 0 {
+        return Err("Kích thước ảnh không hợp lệ.".to_string());
+    }
+
+    let clamped_quality = if quality.is_finite() {
+        quality.clamp(10.0, 100.0)
+    } else {
+        88.0
+    };
+    let encoder = webp::Encoder::from_rgba(rgba.as_raw(), width, height);
+    let encoded = encoder.encode(clamped_quality);
+    if encoded.is_empty() {
+        return Err("Bộ mã hóa WebP trả về dữ liệu rỗng.".to_string());
+    }
+    Ok(encoded.to_vec())
+}
+
+#[tauri::command]
+pub async fn encode_image_to_webp(
+    image_base64: String,
+    quality: Option<f32>,
+) -> Result<String, String> {
+    let q = quality.unwrap_or(88.0);
+    tokio::task::spawn_blocking(move || {
+        let raw = BASE64
+            .decode(image_base64.trim())
+            .map_err(|e| format!("Không thể giải mã base64 ảnh: {e}"))?;
+        let webp_bytes = transcode_image_bytes_to_webp(&raw, q)?;
+        Ok(BASE64.encode(&webp_bytes))
+    })
+    .await
+    .map_err(|e| format!("Lỗi luồng nén ảnh WebP: {e}"))?
 }
 
 fn parse_duration_seconds(stderr: &str) -> f64 {
@@ -105,7 +201,7 @@ pub async fn compress_video_for_locket(
         .stderr(Stdio::piped())
         .output()
         .await
-        .map_err(|e| format!("Không thể chạy FFmpeg ({ffmpeg}): {e}"))?;
+        .map_err(|e| format_ffmpeg_missing_error(&ffmpeg, &e))?;
 
     let probe_err = String::from_utf8_lossy(&probe.stderr);
     let duration = parse_duration_seconds(&probe_err);
@@ -165,6 +261,7 @@ pub async fn compress_video_for_locket(
     let tmp_dir = std::env::temp_dir();
     let out_video = tmp_dir.join(format!("keepframe_out_{stamp}.mp4"));
     let out_thumb = tmp_dir.join(format!("keepframe_thumb_{stamp}.webp"));
+    let out_thumb_png = tmp_dir.join(format!("keepframe_thumb_{stamp}.png"));
 
     let use_hevc = has_hevc_encoder(&ffmpeg).await;
     let codec_name = if use_hevc { "hevc" } else { "h264" };
@@ -228,7 +325,12 @@ pub async fn compress_video_for_locket(
     }
 
     if has_audio {
-        args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), format!("{audio_kbps}k")]);
+        args.extend([
+            "-c:a".into(),
+            "aac".into(),
+            "-b:a".into(),
+            format!("{audio_kbps}k"),
+        ]);
     } else {
         args.push("-an".into());
     }
@@ -240,7 +342,7 @@ pub async fn compress_video_for_locket(
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Không thể khởi chạy FFmpeg: {e}"))?;
+        .map_err(|e| format_ffmpeg_missing_error(&ffmpeg, &e))?;
 
     if let Some(stderr) = child.stderr.take() {
         let mut reader = BufReader::new(stderr).lines();
@@ -271,7 +373,7 @@ pub async fn compress_video_for_locket(
         return Err("FFmpeg nén video thất bại.".into());
     }
 
-    // Extract square WebP thumbnail frame
+    // Extract square WebP thumbnail frame (with PNG -> Rust libwebp fallback if FFmpeg lacks libwebp)
     let thumb_ss = if duration > 1.5 { "1.0" } else { "0.0" };
     let _ = Command::new(&ffmpeg)
         .args([
@@ -293,13 +395,43 @@ pub async fn compress_video_for_locket(
         .status()
         .await;
 
+    let mut thumb_bytes = tokio::fs::read(&out_thumb).await.unwrap_or_default();
+    if thumb_bytes.is_empty() {
+        let _ = Command::new(&ffmpeg)
+            .args([
+                "-y",
+                "-ss",
+                thumb_ss,
+                "-i",
+                &out_video.to_string_lossy(),
+                "-vframes",
+                "1",
+                "-vf",
+                "crop='min(iw,ih)':'min(iw,ih)',scale=720:720",
+                &out_thumb_png.to_string_lossy(),
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await;
+        if let Ok(png_bytes) = tokio::fs::read(&out_thumb_png).await {
+            if let Ok(encoded) =
+                tokio::task::spawn_blocking(move || transcode_image_bytes_to_webp(&png_bytes, 84.0))
+                    .await
+                    .unwrap_or_else(|_| Err(String::new()))
+            {
+                thumb_bytes = encoded;
+            }
+        }
+    }
+
     let video_bytes = tokio::fs::read(&out_video)
         .await
         .map_err(|e| format!("Không thể đọc file video sau nén: {e}"))?;
-    let thumb_bytes = tokio::fs::read(&out_thumb).await.unwrap_or_default();
 
     let _ = tokio::fs::remove_file(&out_video).await;
     let _ = tokio::fs::remove_file(&out_thumb).await;
+    let _ = tokio::fs::remove_file(&out_thumb_png).await;
 
     let _ = app.emit(
         "media:compress-progress",
@@ -344,4 +476,33 @@ pub async fn save_remote_media(
         .await
         .map_err(|e| format!("Không thể ghi file: {e}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn transcodes_png_to_valid_lossy_webp() {
+        let mut rgba = image::RgbaImage::new(64, 64);
+        for (x, y, px) in rgba.enumerate_pixels_mut() {
+            *px = image::Rgba([(x * 4) as u8, (y * 4) as u8, 180, 255]);
+        }
+        let mut png_bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(rgba)
+            .write_to(&mut Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+            .expect("encode sample PNG");
+
+        let webp_bytes = transcode_image_bytes_to_webp(&png_bytes, 88.0).expect("encode WebP");
+        assert!(webp_bytes.len() > 16);
+        assert_eq!(&webp_bytes[0..4], b"RIFF");
+        assert_eq!(&webp_bytes[8..12], b"WEBP");
+    }
+
+    #[test]
+    fn rejects_empty_and_invalid_image_buffers() {
+        assert!(transcode_image_bytes_to_webp(&[], 85.0).is_err());
+        assert!(transcode_image_bytes_to_webp(b"not-an-image", 85.0).is_err());
+    }
 }

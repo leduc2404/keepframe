@@ -2,6 +2,8 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
 
+use crate::windows;
+
 pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let open_main = MenuItem::with_id(app, "open_main", "Mở Keepframe", true, None::<&str>)?;
     let toggle_widget =
@@ -28,8 +30,10 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                     if visible {
                         let _ = win.hide();
                     } else {
+                        windows::restore_widget_position(app, &win);
                         let _ = win.show();
-                        let _ = win.set_focus();
+                        let state = app.state::<windows::WidgetState>();
+                        windows::apply_widget_mode_for_window(&win, &state.current_mode());
                     }
                 }
             }
@@ -39,6 +43,8 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
+            // On Linux AppIndicator (Ubuntu GNOME), left-clicking the tray opens the menu directly;
+            // on Windows/macOS, left-click restores the main Keepframe window immediately.
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,

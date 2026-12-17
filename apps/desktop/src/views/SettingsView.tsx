@@ -4,6 +4,7 @@ import {
   Columns2,
   EyeOff,
   FileArchive,
+  Info,
   KeyRound,
   LayoutGrid,
   Lock,
@@ -23,7 +24,9 @@ import {
 import { type WidgetPinMode, useLocket } from "../lib/client-context.tsx";
 import { convertImageBlobToSquareWebp } from "../lib/media-utils.ts";
 import {
+  type PlatformInfo,
   getAutostartEnabled,
+  getPlatformInfo,
   pickAndExtractFirebaseKeyFromApk,
   setAutostartEnabled,
   setWidgetLocked,
@@ -57,7 +60,19 @@ export function SettingsView() {
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [autostart, setAutostart] = useState(false);
   const [cacheStats, setCacheStats] = useState<OfflineCacheStats | null>(null);
+  const [platform, setPlatform] = useState<PlatformInfo>({
+    os: "windows",
+    displayServer: "win32",
+    desktopEnvironment: "Windows",
+    supportsDesktopPin: true,
+    supportsWidgetPosition: true,
+    isAppImage: false,
+  });
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isLinux = platform.os === "linux";
+  const isLinuxWayland = isLinux && platform.displayServer === "wayland";
+  const osLabel = isLinux ? "Ubuntu / Linux" : platform.os === "macos" ? "macOS" : "Windows";
 
   useEffect(() => {
     setFirstName(profile?.firstName ?? "");
@@ -68,6 +83,9 @@ export function SettingsView() {
   useEffect(() => {
     void getAutostartEnabled()
       .then(setAutostart)
+      .catch(() => undefined);
+    void getPlatformInfo()
+      .then(setPlatform)
       .catch(() => undefined);
   }, []);
 
@@ -136,8 +154,8 @@ export function SettingsView() {
       setAutostart(next);
       setNotice(
         next
-          ? "Đã bật tự khởi động Keepframe (chế độ nền + Widget) cùng Windows!"
-          : "Đã tắt tự khởi động cùng Windows.",
+          ? `Đã bật tự khởi động Keepframe (chế độ nền + Widget) cùng ${osLabel}!`
+          : `Đã tắt tự khởi động cùng ${osLabel}.`,
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -387,12 +405,29 @@ export function SettingsView() {
           </button>
         </div>
 
-        {/* Widget Mode: Desktop Pin (Win+D proof) vs Floating Always On Top */}
-        <div className="space-y-2 border-b border-[var(--border-hairline)] pb-4">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <Monitor className="h-4 w-4 text-[var(--accent-amber)]" />
-            <span>Chế độ ghim Widget</span>
+        {/* Widget Mode: Desktop Pin vs Floating Always On Top */}
+        <div className="space-y-2.5 border-b border-[var(--border-hairline)] pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <Monitor className="h-4 w-4 text-[var(--accent-amber)]" />
+              <span>Chế độ ghim Widget</span>
+            </div>
+            {isLinux ? (
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono-code text-[11px] ${
+                  isLinuxWayland
+                    ? "border-[var(--border-amber)] bg-[var(--accent-amber-soft)] text-[var(--accent-amber)]"
+                    : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                }`}
+              >
+                <span>{platform.displayServer.toUpperCase()}</span>
+                {platform.desktopEnvironment ? (
+                  <span className="opacity-75">· {platform.desktopEnvironment}</span>
+                ) : null}
+              </span>
+            ) : null}
           </div>
+
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <button
               type="button"
@@ -405,7 +440,11 @@ export function SettingsView() {
             >
               <div className="font-bold">Ghim trên Desktop</div>
               <div className="mt-0.5 text-[var(--text-muted)]">
-                Cố định trên màn hình nền, không che cửa sổ làm việc và không ẩn khi nhấn Win + D.
+                {isLinux
+                  ? isLinuxWayland
+                    ? "Gửi gợi ý hạ xuống lớp nền (phụ thuộc compositor Wayland; hoạt động đầy đủ trên X11/XWayland)."
+                    : "Ghim dưới các cửa sổ ứng dụng trên mọi workspace (X11/EWMH), ẩn khỏi thanh tác vụ."
+                  : "Cố định trên màn hình nền, không che cửa sổ làm việc và không ẩn khi nhấn Win + D."}
               </div>
             </button>
 
@@ -424,6 +463,28 @@ export function SettingsView() {
               </div>
             </button>
           </div>
+
+          {isLinuxWayland ? (
+            <div className="flex items-start gap-2.5 rounded-xl border border-[var(--border-amber)]/60 bg-[var(--accent-amber-soft)]/70 px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-amber)]" />
+              <div className="space-y-1 leading-relaxed">
+                <div className="font-semibold text-[var(--text-primary)]">
+                  Giới hạn bảo mật của phiên Wayland trên Ubuntu
+                </div>
+                <p>
+                  GNOME Wayland không cho phép ứng dụng tự ghi nhớ tọa độ{" "}
+                  <span className="font-mono-code">(x, y)</span> hoặc ghim cố định xuống lớp hình
+                  nền. Bạn vẫn có thể kéo đặt Widget trực tiếp; nếu muốn ghim cố định như trên
+                  Windows, hãy khởi chạy bằng{" "}
+                  <span className="font-mono-code text-[var(--accent-amber)]">
+                    KEEPFRAME_FORCE_X11=1 keepframe-desktop
+                  </span>{" "}
+                  hoặc chọn phiên <span className="font-semibold">Ubuntu on Xorg</span> lúc đăng
+                  nhập.
+                </p>
+              </div>
+            </div>
+          ) : null}
         </div>
 
         <div className="flex items-center justify-between gap-4 border-b border-[var(--border-hairline)] pb-4">
@@ -432,7 +493,9 @@ export function SettingsView() {
             <div>
               <div className="text-sm font-semibold">Khóa vị trí & chống đóng nhầm Widget</div>
               <div className="text-xs text-[var(--text-secondary)]">
-                Khóa kéo thả tọa độ, ẩn nút đóng × và chặn Alt+F4 trên Widget.
+                {isLinux
+                  ? "Khóa kéo thả vị trí, ẩn nút đóng × và chặn thao tác đóng cửa sổ trên Widget."
+                  : "Khóa kéo thả tọa độ, ẩn nút đóng × và chặn Alt+F4 trên Widget."}
               </div>
             </div>
           </div>
@@ -449,15 +512,17 @@ export function SettingsView() {
           <div className="flex items-center gap-2.5">
             <Power className="h-4 w-4 text-[var(--text-secondary)]" />
             <div>
-              <div className="text-sm font-semibold">Tự khởi động cùng Windows (chế độ nền)</div>
+              <div className="text-sm font-semibold">Tự khởi động cùng {osLabel} (chế độ nền)</div>
               <div className="text-xs text-[var(--text-secondary)]">
-                Bật máy lên là Widget tự xuất hiện trên Desktop & đồng bộ ngầm trong Tray.
+                {isLinux
+                  ? "Tự động tạo mục ~/.config/autostart/keepframe.desktop (hỗ trợ cả bản .deb và AppImage) để chạy nền."
+                  : "Bật máy lên là Widget tự xuất hiện trên Desktop & đồng bộ ngầm trong Tray."}
               </div>
             </div>
           </div>
           <input
             type="checkbox"
-            aria-label="Tự khởi động cùng Windows"
+            aria-label={`Tự khởi động cùng ${osLabel}`}
             checked={autostart}
             onChange={(e) => void handleToggleAutostart(e.target.checked)}
             className="h-4 w-4 accent-[var(--accent-amber)]"
@@ -506,7 +571,7 @@ export function SettingsView() {
           <div className="flex items-center gap-2.5">
             <Bell className="h-4 w-4 text-[var(--text-secondary)]" />
             <div>
-              <div className="text-sm font-semibold">Thông báo Windows khi có Locket mới</div>
+              <div className="text-sm font-semibold">Thông báo {osLabel} khi có Locket mới</div>
               <div className="text-xs text-[var(--text-secondary)]">
                 Tự động kiểm tra ảnh mới khi ứng dụng chạy nền trong khay hệ thống.
               </div>
@@ -514,7 +579,7 @@ export function SettingsView() {
           </div>
           <input
             type="checkbox"
-            aria-label="Thông báo Windows"
+            aria-label={`Thông báo ${osLabel}`}
             checked={settings.notificationsEnabled}
             onChange={(e) => updateSettings({ notificationsEnabled: e.target.checked })}
             className="h-4 w-4 accent-[var(--accent-amber)]"

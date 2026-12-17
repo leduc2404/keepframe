@@ -19,7 +19,9 @@ import { OverlayPill } from "../components/OverlayPill.tsx";
 import { useLocket } from "../lib/client-context.tsx";
 import { formatRelativeTimeVi } from "../lib/media-utils.ts";
 import {
+  type PlatformInfo,
   broadcastAppEvent,
+  getPlatformInfo,
   setWidgetLocked,
   setWidgetMode,
   showMainAppWindow,
@@ -33,8 +35,15 @@ export function WidgetView() {
   const [index, setIndex] = useState(0);
   const [muted, setMuted] = useState(true);
   const [reactFeedback, setReactFeedback] = useState<string | null>(null);
+  const [platform, setPlatform] = useState<PlatformInfo | null>(null);
   const reactTimerRef = useRef<number | null>(null);
   const wheelCooldownRef = useRef(0);
+
+  useEffect(() => {
+    void getPlatformInfo()
+      .then(setPlatform)
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     void setWidgetMode(settings.widgetMode);
@@ -268,9 +277,13 @@ export function WidgetView() {
                 onClick={() => void handleToggleMode()}
                 aria-label="Đổi chế độ ghim Desktop hoặc nổi trên cùng"
                 title={
-                  settings.widgetMode === "desktop"
-                    ? "Đang dán trên Desktop (nhấn để nổi trên cùng)"
-                    : "Đang nổi trên cùng (nhấn để dán lên Desktop)"
+                  platform?.os === "linux" && platform.displayServer === "wayland"
+                    ? settings.widgetMode === "desktop"
+                      ? "Chế độ nền Desktop (giới hạn trên GNOME Wayland — nhấn để thử nổi trên cùng)"
+                      : "Chế độ nổi trên cùng (giới hạn trên GNOME Wayland — nhấn để chuyển về nền Desktop)"
+                    : settings.widgetMode === "desktop"
+                      ? "Đang dán trên Desktop (nhấn để nổi trên cùng)"
+                      : "Đang nổi trên cùng (nhấn để dán lên Desktop)"
                 }
                 className={`rounded-full p-1 transition ${
                   settings.widgetMode === "floating"

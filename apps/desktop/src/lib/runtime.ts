@@ -261,6 +261,74 @@ export async function pickAndExtractFirebaseKeyFromApk(): Promise<DesktopFirebas
   return invoke<DesktopFirebaseKeyConfig>("extract_firebase_key_from_apk", { apkPath: selected });
 }
 
+export interface PlatformInfo {
+  os: string;
+  displayServer: string;
+  desktopEnvironment?: string | null;
+  supportsDesktopPin: boolean;
+  supportsWidgetPosition: boolean;
+  isAppImage: boolean;
+}
+
+let cachedPlatformInfoPromise: Promise<PlatformInfo> | null = null;
+
+function inferBrowserPlatformInfo(): PlatformInfo {
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent.toLowerCase() : "";
+  if (ua.includes("linux")) {
+    return {
+      os: "linux",
+      displayServer: "wayland",
+      desktopEnvironment: null,
+      supportsDesktopPin: false,
+      supportsWidgetPosition: false,
+      isAppImage: false,
+    };
+  }
+  if (ua.includes("mac")) {
+    return {
+      os: "macos",
+      displayServer: "cocoa",
+      desktopEnvironment: "macOS",
+      supportsDesktopPin: false,
+      supportsWidgetPosition: true,
+      isAppImage: false,
+    };
+  }
+  return {
+    os: "windows",
+    displayServer: "win32",
+    desktopEnvironment: "Windows",
+    supportsDesktopPin: true,
+    supportsWidgetPosition: true,
+    isAppImage: false,
+  };
+}
+
+export function getPlatformInfo(): Promise<PlatformInfo> {
+  if (!cachedPlatformInfoPromise) {
+    if (isTauriRuntime()) {
+      cachedPlatformInfoPromise = invoke<PlatformInfo>("get_platform_info").catch(() =>
+        inferBrowserPlatformInfo(),
+      );
+    } else {
+      cachedPlatformInfoPromise = Promise.resolve(inferBrowserPlatformInfo());
+    }
+  }
+  return cachedPlatformInfoPromise;
+}
+
+export async function encodeImageToWebpNative(
+  imageBytes: Uint8Array,
+  quality = 0.88,
+): Promise<Uint8Array> {
+  const q = Math.round(Math.min(1, Math.max(0.1, quality)) * 100);
+  const webpBase64 = await invoke<string>("encode_image_to_webp", {
+    imageBase64: uint8ToBase64(imageBytes),
+    quality: q,
+  });
+  return base64ToUint8(webpBase64);
+}
+
 export async function toggleDesktopWidget(visible?: boolean): Promise<boolean> {
   if (!isTauriRuntime()) {
     window.open(`${window.location.pathname}#/widget`, "keepframe-widget", "width=356,height=384");

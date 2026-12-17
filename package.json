@@ -1,7 +1,7 @@
 {
   "name": "keepframe",
   "version": "1.0.0",
-  "description": "Unofficial open-source native Windows desktop client & desktop-pinned widget compatible with Locket Camera",
+  "description": "Unofficial open-source native desktop client & desktop-pinned widget (Windows & Ubuntu/Linux) compatible with Locket Camera",
   "license": "MIT",
   "author": "Lê Đức <https://leducisme.cv>",
   "homepage": "https://leducisme.cv",

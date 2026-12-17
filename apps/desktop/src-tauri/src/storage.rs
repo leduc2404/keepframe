@@ -96,6 +96,18 @@ fn validate_firebase_api_key(key: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
+fn restrict_sensitive_file_permissions(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
 fn persist_firebase_key_config(app: &AppHandle, cfg: &FirebaseKeyConfig) -> Result<(), String> {
     let path = app_config_path(app)?;
     let mut obj = if path.exists() {
@@ -132,7 +144,9 @@ fn persist_firebase_key_config(app: &AppHandle, cfg: &FirebaseKeyConfig) -> Resu
         .map_err(|e| format!("Failed serializing config.json: {e}"))?;
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serialized).map_err(|e| format!("Failed writing config.json: {e}"))?;
+    restrict_sensitive_file_permissions(&tmp);
     std::fs::rename(&tmp, &path).map_err(|e| format!("Failed saving config.json: {e}"))?;
+    restrict_sensitive_file_permissions(&path);
     Ok(())
 }
 
@@ -673,7 +687,9 @@ pub fn save_session_json(app: AppHandle, json: String) -> Result<(), String> {
     let path = app_session_path(&app)?;
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, &json).map_err(|e| format!("Failed writing temp session: {e}"))?;
+    restrict_sensitive_file_permissions(&tmp);
     std::fs::rename(&tmp, &path).map_err(|e| format!("Failed saving session: {e}"))?;
+    restrict_sensitive_file_permissions(&path);
     Ok(())
 }
 

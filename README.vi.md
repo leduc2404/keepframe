@@ -5,7 +5,7 @@
 <h1 align="center">Keepframe</h1>
 
 <p align="center">
-  <strong>Ứng dụng desktop native cho Windows và Widget ghim màn hình mã nguồn mở, tương thích với Locket Camera.</strong>
+  <strong>Ứng dụng desktop native cho Windows &amp; Ubuntu/Linux và Widget ghim màn hình mã nguồn mở, tương thích với Locket Camera.</strong>
 </p>
 
 <p align="center">
@@ -13,9 +13,10 @@
   <a href="https://github.com/leduc2404/keepframe/actions/workflows/ci.yml"><img src="https://github.com/leduc2404/keepframe/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/leduc2404/keepframe/releases/latest"><img src="https://img.shields.io/github/v/release/leduc2404/keepframe?style=flat-square&color=F5B700" alt="Latest Release" /></a>
   <a href="https://v2.tauri.app"><img src="https://img.shields.io/badge/Tauri-v2-24C8DB.svg?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2" /></a>
-  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-Native_Win32-DEA584.svg?style=flat-square&logo=rust&logoColor=black" alt="Rust" /></a>
+  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-Native_Host-DEA584.svg?style=flat-square&logo=rust&logoColor=black" alt="Rust" /></a>
   <a href="https://react.dev"><img src="https://img.shields.io/badge/React-19-61DAFB.svg?style=flat-square&logo=react&logoColor=black" alt="React 19" /></a>
-  <a href="#tải-về--bắt-đầu-nhanh"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6.svg?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11" /></a>
+  <a href="#tải-về--bắt-đầu-nhanh-người-dùng-cuối"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6.svg?style=flat-square&logo=windows&logoColor=white" alt="Windows 10/11" /></a>
+  <a href="#tải-về--bắt-đầu-nhanh-người-dùng-cuối"><img src="https://img.shields.io/badge/Ubuntu-22.04%20%7C%2024.04%2B-E95420.svg?style=flat-square&logo=ubuntu&logoColor=white" alt="Ubuntu 22.04/24.04+" /></a>
 </p>
 
 <p align="center">
@@ -31,17 +32,17 @@
 
 ## Tại sao xây dựng Keepframe?
 
-Locket Camera vốn được thiết kế làm widget cho màn hình chính điện thoại. **Keepframe** mang trải nghiệm xem ảnh bạn bè tức thì đó lên Windows 10/11 với độ nhẹ tối đa — không nặng RAM như Electron, không cần mở tab trình duyệt và **không đi qua bất kỳ máy chủ trung gian nào**.
+Locket Camera vốn được thiết kế làm widget cho màn hình chính điện thoại. **Keepframe** mang trải nghiệm xem ảnh bạn bè tức thì đó lên **Windows 10/11** và **Ubuntu 22.04 / 24.04+ (Linux x64)** với độ nhẹ tối đa — không nặng RAM như Electron, không cần mở tab trình duyệt và **không đi qua bất kỳ máy chủ trung gian nào**.
 
-Được xây dựng theo kiến trúc **Tauri v2 + Rust (Win32) + React 19 + TypeScript**, Keepframe kết nối trực tiếp từ máy của bạn đến các dịch vụ đám mây theo mô hình **BYOK (Bring Your Own Key)** — tuyệt đối không nhúng sẵn API key bên thứ ba trong mã nguồn hay bộ cài.
+Được xây dựng theo kiến trúc **Tauri v2 + Rust (Win32 & GTK/XDG) + React 19 + TypeScript**, Keepframe kết nối trực tiếp từ máy của bạn đến các dịch vụ đám mây theo mô hình **BYOK (Bring Your Own Key)** — tuyệt đối không nhúng sẵn API key bên thứ ba trong mã nguồn hay bộ cài.
 
 ---
 
 ## Điểm nhấn kỹ thuật
 
-- **Widget ghim màn hình kiểu Android (`356×384`)** — Can thiệp trực tiếp Win32 (`HWND_BOTTOM` / `WorkerW` / `GWLP_HWNDPARENT` + DWM frameless), bám gọn trên nền Desktop phía sau các cửa sổ đang làm việc, hiển thị ảnh full-bleed kèm avatar góc nhỏ, thả cảm xúc nhanh và chạy nền qua khay hệ thống.
-- **Siêu nhẹ & tối ưu đóng gói** — Tách mã theo route giúp bundle khởi chạy chính chỉ khoảng **`82 kB`**, widget độc lập chỉ **`8.58 kB`** (`2.79 kB` gzip), kết hợp `React.memo`, giải mã ảnh bất đồng bộ (`loading="lazy" decoding="async"`) và runtime WebView2 gốc của Windows.
-- **Chống chạy trùng tiến trình (Win32 Mutex)** — Dùng Win32 named mutex (`Local\Keepframe_SingleInstance_v1`) để tự động gọi lại cửa sổ đang mở thay vì mở nhiều bản song song.
+- **Widget ghim màn hình (`356×384`)** — Trên Windows can thiệp trực tiếp Win32 (`HWND_BOTTOM` / `WorkerW` / `GWLP_HWNDPARENT` + DWM frameless); trên Ubuntu/Linux hỗ trợ ghim nền qua GTK3/EWMH (`keep_below`, hiển thị mọi workspace, ẩn taskbar) trên phiên X11/XWayland và tự nhận diện giới hạn bảo mật của GNOME Wayland để hiển thị hướng dẫn rõ ràng.
+- **Nén ảnh WebP gốc bằng Rust (`libwebp`)** — Tự động chuyển sang bộ mã hóa `libwebp` trong Rust khi WebKitGTK (Ubuntu) rơi về PNG ở `canvas.toBlob("image/webp")`, đảm bảo ảnh và avatar tải lên Locket luôn đạt chuẩn WebP nhẹ (`~80–150 kB`) như trên Windows.
+- **Chống chạy trùng & Tự khởi động nền đa nền tảng** — Dùng Win32 named mutex + Registry trên Windows, và Unix socket riêng tư trong `$XDG_RUNTIME_DIR` (`0700`/`0600`) + `~/.config/autostart/keepframe.desktop` (hỗ trợ cả `.deb` lẫn `.AppImage`) trên Ubuntu/Linux.
 - **Bộ đệm Local-First thông minh (Dexie IndexedDB)** — Truy vấn trực tiếp bằng compound index `[ownerUid+createdAtMs]`, tự cắt tỉa LRU giữ tối đa **300 tin mới nhất/tài khoản (`< 1 MB`)**, tự dọn cache khi đăng xuất và tối ưu payload IPC sang Widget (20 tin gần nhất).
 - **SDK 5 tầng tách bạch (`@keepframe/core`)** — Hỗ trợ đầy đủ đăng nhập SĐT (Mật khẩu / OTP) & Email, header Auth tương thích cả iOS lẫn Android SHA-1, phân trang lịch sử từ Named Firestore `locket/history`, tải ảnh/video GCS resumable tự nén FFmpeg `< 6 MB` bất đồng bộ (`tokio::fs`), nhắn tin thời gian thực, Rollcall tổng kết tuần (single-flight + retry backoff + khóa chặt giới hạn tuần ISO) và quản lý bạn bè.
 - **BYOK sạch & Tự trích xuất + xác thực trực tiếp bằng Rust** — Quét toàn bộ ứng viên `AIza...` cùng chữ ký X.509 SHA-1 (v1/v2/v3) từ `.apk`, `.xapk`, `.apkm`, `.ipa` hoặc `GoogleService-Info.plist`, kiểm tra trực tiếp với Firebase Auth (`locket-4252a`) trước khi lưu vào `%APPDATA%\com.keepframe.desktop\config.json`.
@@ -51,14 +52,34 @@ Locket Camera vốn được thiết kế làm widget cho màn hình chính đi�
 
 ## Tải về & Bắt đầu nhanh (Người dùng cuối)
 
+### Windows 10 / 11 (x64)
+
 1. Tải bộ cài mới nhất tại trang **[GitHub Releases](https://github.com/leduc2404/keepframe/releases/latest)**:
-   - `Keepframe_1.0.0_x64-setup.exe` (Bộ cài NSIS — khuyên dùng, ~4.1 MB)
-   - `Keepframe_1.0.0_x64_en-US.msi` (Bộ cài Windows MSI, ~5.7 MB)
-2. Mở **Keepframe**.
-3. Thiết lập Firebase API Key lần đầu (**chỉ làm 1 lần**):
+   - `Keepframe_*_x64-setup.exe` (Bộ cài NSIS — khuyên dùng)
+   - `Keepframe_*_x64_en-US.msi` (Bộ cài Windows MSI)
+2. Mở **Keepframe** và hoàn tất thiết lập BYOK API Key một lần duy nhất bên dưới.
+
+### Ubuntu 22.04 / 24.04+ (x64)
+
+1. Tải gói cài đặt Ubuntu mới nhất tại **[GitHub Releases](https://github.com/leduc2404/keepframe/releases/latest)**:
+   - `Keepframe_*_amd64.deb` (**khuyên dùng** — `apt` tự động kéo đủ bộ giải mã video GStreamer, AppIndicator tray và FFmpeg):
+     ```bash
+     sudo apt install ./Keepframe_*_amd64.deb
+     ```
+   - `Keepframe_*_amd64.AppImage` (bản chạy ngay không cần cài đặt, đã đóng gói kèm GStreamer):
+     ```bash
+     chmod +x Keepframe_*_amd64.AppImage
+     ./Keepframe_*_amd64.AppImage
+     ```
+     *(Trên Ubuntu 24.04+, chạy AppImage cần cài thêm `sudo apt install libfuse2t64`.)*
+2. **Lưu ý Widget trên Wayland vs. X11:** Phiên đồ họa GNOME Wayland mặc định của Ubuntu chặn ứng dụng tự đặt tọa độ `(x, y)` hoặc ghim xuống nền Desktop. Ứng dụng chính và Widget không viền vẫn chạy mượt trên Wayland; nếu bạn muốn ghim cố định trên Desktop như Windows, hãy khởi chạy bằng `KEEPFRAME_FORCE_X11=1 keepframe-desktop` hoặc chọn phiên **Ubuntu on Xorg** lúc đăng nhập.
+
+### Thiết lập lần đầu (chung cho mọi hệ điều hành)
+
+1. Thiết lập Firebase API Key lần đầu (**chỉ làm 1 lần**):
    - **Tự động:** Bấm **"Trích xuất tự động từ file cài đặt"** và chọn gói cài đặt Locket gốc chưa chỉnh sửa (`.apk`, `.xapk`, `.apkm`, `.ipa`) hoặc `GoogleService-Info.plist`. Keepframe quét cục bộ và tự xác thực với `locket-4252a` trước khi lưu.
    - **Thủ công:** Dán trực tiếp chuỗi `AIza...` và bấm **"Kiểm tra & Lưu"**.
-4. Đăng nhập bằng Số điện thoại (OTP) hoặc Email/Mật khẩu, sau đó bật **Keepframe Widget** ghim lên màn hình chính.
+2. Đăng nhập bằng Số điện thoại (OTP) hoặc Email/Mật khẩu, sau đó bật **Keepframe Widget**.
 
 Xem hướng dẫn chi tiết từng bước tại [`docs/SETUP_API_KEY.md`](./docs/SETUP_API_KEY.md).
 
@@ -68,10 +89,17 @@ Xem hướng dẫn chi tiết từng bước tại [`docs/SETUP_API_KEY.md`](./d
 
 ### Yêu cầu môi trường
 
-- **Windows 10/11 (x64)**
-- **[Bun](https://bun.sh) 1.2+**
-- **[Rust](https://rustup.rs) (stable)** + Visual Studio Build Tools (MSVC C++ x64)
+- **Windows 10/11 (x64)** (Visual Studio Build Tools MSVC C++ x64) **hoặc** **Ubuntu 22.04 / 24.04+ (x64)**
+- **[Bun](https://bun.sh) 1.2+** & **[Rust](https://rustup.rs) (stable)**
 - **FFmpeg** (tuỳ chọn, trong `PATH`) để tự động nén video `< 6 MB`
+- **Thư viện hệ thống trên Ubuntu (khi build từ mã nguồn):**
+  ```bash
+  sudo apt-get update && sudo apt-get install -y \
+    libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev \
+    libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config \
+    libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+    gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+  ```
 
 ### Cài đặt, kiểm thử & đóng gói
 

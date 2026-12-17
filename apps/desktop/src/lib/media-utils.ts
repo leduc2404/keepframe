@@ -1,3 +1,45 @@
+import { encodeImageToWebpNative, isTauriRuntime } from "./runtime.ts";
+
+function isWebpMagic(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 && // R
+    bytes[1] === 0x49 && // I
+    bytes[2] === 0x46 && // F
+    bytes[3] === 0x46 && // F
+    bytes[8] === 0x57 && // W
+    bytes[9] === 0x45 && // E
+    bytes[10] === 0x42 && // B
+    bytes[11] === 0x50 // P
+  );
+}
+
+/**
+ * Encodes a Canvas to true lossy WebP bytes.
+ * Chromium/WebView2 encodes WebP natively; WebKit (WebKitGTK on Ubuntu & WKWebView on macOS)
+ * silently falls back to PNG, which is transcoded cleanly via Rust libwebp in Tauri runtime.
+ */
+async function canvasToWebpBytes(
+  canvas: HTMLCanvasElement,
+  quality: number,
+  errorLabel: string,
+): Promise<Uint8Array> {
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(errorLabel))), "image/webp", quality);
+  });
+  const rawBytes = new Uint8Array(await blob.arrayBuffer());
+  if (blob.type === "image/webp" && isWebpMagic(rawBytes)) {
+    return rawBytes;
+  }
+  if (isTauriRuntime()) {
+    return encodeImageToWebpNative(rawBytes, quality);
+  }
+  const jpegBlob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob((b) => resolve(b), "image/jpeg", quality),
+  );
+  return jpegBlob ? new Uint8Array(await jpegBlob.arrayBuffer()) : rawBytes;
+}
+
 /**
  * Center-crops any image Blob/File to a 1:1 square and encodes it as WebP bytes.
  */
@@ -22,14 +64,7 @@ export async function convertImageBlobToSquareWebp(
     }
     ctx.drawImage(bitmap, sx, sy, side, side, 0, 0, targetSize, targetSize);
 
-    const webpBlob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
-        (b) => (b ? resolve(b) : reject(new Error("Failed encoding WebP thumbnail."))),
-        "image/webp",
-        quality,
-      );
-    });
-    return new Uint8Array(await webpBlob.arrayBuffer());
+    return await canvasToWebpBytes(canvas, quality, "Failed encoding WebP thumbnail.");
   } finally {
     bitmap.close();
   }
@@ -72,14 +107,7 @@ export async function extractVideoThumbnailWebp(videoBlob: Blob, size = 720): Pr
 
     ctx.drawImage(video, sx, sy, side, side, 0, 0, canvas.width, canvas.height);
 
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
-        (b) => (b ? resolve(b) : reject(new Error("Không thể xuất ảnh thumbnail WebP."))),
-        "image/webp",
-        0.85,
-      );
-    });
-    return new Uint8Array(await blob.arrayBuffer());
+    return await canvasToWebpBytes(canvas, 0.85, "Không thể xuất ảnh thumbnail WebP.");
   } finally {
     URL.revokeObjectURL(objectUrl);
   }

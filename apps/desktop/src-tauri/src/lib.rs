@@ -21,6 +21,7 @@ pub fn run() {
         .manage(ws::WsManager::default())
         .manage(windows::WidgetState::default())
         .setup(|app| {
+            windows::start_single_instance_listener(app.handle().clone());
             tray::setup_tray(app.handle())?;
             let widget_state = app.state::<windows::WidgetState>();
             windows::init_widget_window(app.handle(), &widget_state);
@@ -68,6 +69,7 @@ pub fn run() {
             ws::chat_ws_connect,
             ws::chat_ws_disconnect,
             media::compress_video_for_locket,
+            media::encode_image_to_webp,
             media::save_remote_media,
             storage::load_session_json,
             storage::save_session_json,
@@ -75,6 +77,7 @@ pub fn run() {
             storage::get_firebase_key_config,
             storage::save_firebase_api_key,
             storage::extract_firebase_key_from_apk,
+            windows::get_platform_info,
             windows::show_main_window,
             windows::hide_main_window,
             windows::toggle_widget_window,
