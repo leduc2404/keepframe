@@ -97,7 +97,6 @@ Xem hướng dẫn chi tiết từng bước tại [`docs/SETUP_API_KEY.md`](./d
   sudo apt-get update && sudo apt-get install -y \
     libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev \
     libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config \
-    libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
     gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
   ```
 
