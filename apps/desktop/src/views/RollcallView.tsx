@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocket } from "../lib/client-context.tsx";
-import { formatRelativeTimeVi } from "../lib/media-utils.ts";
+import { formatRelativeTimeVi, sanitizeTrustedMediaUrl } from "../lib/media-utils.ts";
 
 const MAX_PAST_WEEKS = 12;
 const ROLLCALL_SKELETONS = ["rc-sk-1", "rc-sk-2", "rc-sk-3"];
@@ -356,7 +356,10 @@ export function RollcallView() {
               Math.max(0, post.items.length - 1),
             );
             const activeItem = post.items[idx];
-            const imageUrl = activeItem?.mainUrl ?? activeItem?.thumbnailUrl ?? null;
+            const imageUrl = sanitizeTrustedMediaUrl(
+              activeItem?.mainUrl ?? activeItem?.thumbnailUrl,
+            );
+            const authorAvatar = sanitizeTrustedMediaUrl(post.author?.profilePictureUrl);
             const authorName = post.author?.displayName ?? post.userUid;
             const isOwnPost = Boolean(uid && post.userUid === uid);
             const draft = (commentDrafts[post.uid] ?? "").trim();
@@ -370,13 +373,14 @@ export function RollcallView() {
                   {/* Author bar */}
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2.5">
-                      {post.author?.profilePictureUrl ? (
+                      {authorAvatar ? (
                         <img
-                          src={post.author.profilePictureUrl}
+                          src={authorAvatar}
                           alt={authorName}
                           className="h-9 w-9 shrink-0 rounded-full border border-[var(--border-hairline)] object-cover"
                           loading="lazy"
                           decoding="async"
+                          referrerPolicy="no-referrer"
                         />
                       ) : (
                         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--accent-amber-soft)] text-xs font-bold text-[var(--accent-amber)]">
@@ -422,6 +426,7 @@ export function RollcallView() {
                         className="h-full w-full object-cover"
                         loading="lazy"
                         decoding="async"
+                        referrerPolicy="no-referrer"
                       />
                     ) : (
                       <div className="flex h-full items-center justify-center text-xs text-[var(--text-muted)]">

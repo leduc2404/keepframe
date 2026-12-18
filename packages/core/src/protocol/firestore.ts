@@ -3,10 +3,50 @@ import {
   FIRESTORE_BASE_URL,
   type FirestoreDatabaseId,
 } from "../config/endpoints.ts";
-import { FirestoreError } from "../errors/index.ts";
+import { FirestoreError, ValidationError } from "../errors/index.ts";
 import type { SessionManager } from "../session/manager.ts";
 import type { HttpTransport } from "../transport/types.ts";
 import { parseLocketTimestamp } from "./protobuf.ts";
+
+const SAFE_FIRESTORE_SEGMENT_RE = /^[A-Za-z0-9._:@+-]+$/;
+
+/**
+ * Validates a single Firestore document/collection identifier (e.g. `uid`, `conversationId`, `momentUid`)
+ * to prevent path traversal (`..`, `/`) or URL query/fragment injection (`?`, `#`).
+ */
+export function assertSafeFirestoreId(value: string, label = "identifier"): string {
+  const trimmed = value.trim();
+  if (
+    !trimmed ||
+    trimmed === "." ||
+    trimmed === ".." ||
+    trimmed.includes("..") ||
+    !SAFE_FIRESTORE_SEGMENT_RE.test(trimmed)
+  ) {
+    throw new ValidationError(`Invalid Firestore ${label}: contains disallowed path characters.`);
+  }
+  return trimmed;
+}
+
+/**
+ * Validates and percent-encodes every segment of a Firestore resource path.
+ */
+export function encodeFirestorePath(rawPath: string): string {
+  const trimmed = rawPath.replace(/^\/+|\/+$/g, "");
+  if (!trimmed) return "";
+  if (trimmed.includes("?") || trimmed.includes("#") || trimmed.includes("\\")) {
+    throw new ValidationError("Invalid Firestore path: query/fragment delimiters are disallowed.");
+  }
+  const segments = trimmed.split("/");
+  return segments
+    .map((seg) => {
+      if (!seg || seg === "." || seg === ".." || seg.includes("..")) {
+        throw new ValidationError(`Invalid Firestore path segment "${seg}".`);
+      }
+      return encodeURIComponent(seg);
+    })
+    .join("/");
+}
 
 export interface FirestoreDocument {
   name: string;
@@ -119,7 +159,10 @@ export class FirestoreClient {
     collectionPath: string,
     options: ListDocumentsOptions = {},
   ): Promise<ListDocumentsResult> {
-    const cleanPath = collectionPath.replace(/^\/+/, "");
+    const cleanPath = encodeFirestorePath(collectionPath);
+    if (!cleanPath) {
+      throw new ValidationError("Firestore collectionPath must not be empty.");
+    }
     const params = new URLSearchParams();
     if (options.pageSize !== undefined) {
       params.set("pageSize", String(options.pageSize));
@@ -149,7 +192,10 @@ export class FirestoreClient {
     database: FirestoreDatabaseId,
     documentPath: string,
   ): Promise<DecodedFirestoreDocument | null> {
-    const cleanPath = documentPath.replace(/^\/+/, "");
+    const cleanPath = encodeFirestorePath(documentPath);
+    if (!cleanPath) {
+      throw new ValidationError("Firestore documentPath must not be empty.");
+    }
     const url = `${this.buildDocumentRoot(database)}/${cleanPath}`;
     try {
       const doc = await this.requestJson<FirestoreDocument>("GET", url);
@@ -167,7 +213,7 @@ export class FirestoreClient {
     parentPath: string,
     structuredQuery: Record<string, unknown>,
   ): Promise<DecodedFirestoreDocument[]> {
-    const cleanParent = parentPath.replace(/^\/+/, "");
+    const cleanParent = encodeFirestorePath(parentPath);
     const base = this.buildDocumentRoot(database);
     const url = cleanParent ? `${base}/${cleanParent}:runQuery` : `${base}:runQuery`;
 

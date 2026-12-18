@@ -1,5 +1,7 @@
 import { encodeImageToWebpNative, isTauriRuntime } from "./runtime.ts";
 
+export { sanitizeSafeCssColor, sanitizeTrustedMediaUrl } from "./security-sanitize.ts";
+
 function isWebpMagic(bytes: Uint8Array): boolean {
   return (
     bytes.byteLength >= 12 &&

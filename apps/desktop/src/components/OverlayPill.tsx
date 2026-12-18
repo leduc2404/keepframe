@@ -16,6 +16,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { sanitizeSafeCssColor, sanitizeTrustedMediaUrl } from "../lib/media-utils.ts";
 
 interface OverlayPillProps {
   overlays?: MomentOverlay[];
@@ -103,12 +104,16 @@ function renderOverlayLeadingIcon(icon: RawOverlayIcon | undefined, compact: boo
   if (!data) return null;
 
   const kind = (icon?.type ?? "").toLowerCase();
-  if (kind === "image" || data.startsWith("https://") || data.startsWith("http://")) {
+  const looksLikeUrl = /^[a-z][a-z0-9+.-]*:/i.test(data);
+  if (kind === "image" || looksLikeUrl) {
+    const safeUrl = sanitizeTrustedMediaUrl(data);
+    if (!safeUrl) return null;
     return (
       <img
-        src={data}
+        src={safeUrl}
         alt=""
         aria-hidden="true"
+        referrerPolicy="no-referrer"
         className={`${compact ? "h-3.5 w-3.5" : "h-4 w-4"} shrink-0 rounded-full object-cover`}
       />
     );
@@ -153,14 +158,18 @@ export function OverlayPill({ overlays, caption, compact = false }: OverlayPillP
   const displayText = `${reviewPrefix}${candidateText}`.trim();
   if (!displayText) return null;
 
-  const colors = Array.isArray(rawData.background?.colors) ? rawData.background.colors : [];
-  const textColor = rawData.text_color || "#FAF9F6";
+  const safeColors = Array.isArray(rawData.background?.colors)
+    ? rawData.background.colors
+        .map((c) => sanitizeSafeCssColor(c))
+        .filter((c): c is string => c !== null)
+    : [];
+  const textColor = sanitizeSafeCssColor(rawData.text_color) ?? "#FAF9F6";
 
   const background =
-    colors.length >= 2
-      ? `linear-gradient(135deg, ${colors[0]}, ${colors[1]})`
-      : colors.length === 1
-        ? colors[0]
+    safeColors.length >= 2
+      ? `linear-gradient(135deg, ${safeColors[0]}, ${safeColors[1]})`
+      : safeColors.length === 1
+        ? safeColors[0]
         : "rgba(12, 12, 16, 0.78)";
 
   const iconNode =

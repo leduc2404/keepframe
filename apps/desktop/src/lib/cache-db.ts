@@ -40,23 +40,30 @@ export interface OfflineCacheStats {
 }
 
 class LocketCacheDatabase extends Dexie {
-  public moments!: Table<CachedMomentRow, string>;
-  public friends!: Table<CachedFriendRow, string>;
-  public conversations!: Table<CachedConversationRow, string>;
+  public moments!: Table<CachedMomentRow, [string, string]>;
+  public friends!: Table<CachedFriendRow, [string, string]>;
+  public conversations!: Table<CachedConversationRow, [string, string]>;
   public meta!: Table<CachedMetaRow, string>;
 
   constructor() {
-    super("keepframe_cache_v1");
+    super("keepframe_cache_v2");
+    // Composite primary keys guarantee strict per-account isolation when switching accounts.
     this.version(1).stores({
-      moments: "momentUid, ownerUid, userUid, createdAtMs, [ownerUid+createdAtMs]",
-      friends: "uid, ownerUid, displayName",
-      conversations: "conversationId, ownerUid, updatedAtMs",
+      moments:
+        "[ownerUid+momentUid], ownerUid, [ownerUid+userUid], createdAtMs, [ownerUid+createdAtMs]",
+      friends: "[ownerUid+uid], ownerUid, displayName",
+      conversations: "[ownerUid+conversationId], ownerUid, updatedAtMs",
       meta: "key",
     });
   }
 }
 
 export const cacheDb = new LocketCacheDatabase();
+
+// Clean up legacy v1 database (which used non-composite primary keys) without blocking startup.
+if (typeof indexedDB !== "undefined") {
+  void Dexie.delete("keepframe_cache_v1").catch(() => undefined);
+}
 
 /**
  * Pure helper selecting the primary keys of stale moments exceeding `maxKeep`
@@ -116,8 +123,36 @@ export async function loadCachedMoments(ownerUid: string, limit = 120): Promise<
   return rows.map((r) => hydrateMomentDates(r.data));
 }
 
-export async function deleteCachedMoment(momentUid: string): Promise<void> {
-  await cacheDb.moments.delete(momentUid);
+export async function deleteCachedMoment(ownerUid: string, momentUid: string): Promise<void> {
+  await cacheDb.moments.delete([ownerUid, momentUid]);
+}
+
+/**
+ * Purges all cached moments, friend records, and conversation summaries belonging to
+ * a removed or blocked peer for the active account.
+ */
+export async function purgePeerOfflineCache(
+  ownerUid: string,
+  targetPeerUid: string,
+): Promise<void> {
+  await cacheDb.transaction(
+    "rw",
+    [cacheDb.moments, cacheDb.friends, cacheDb.conversations],
+    async () => {
+      await cacheDb.moments.where("[ownerUid+userUid]").equals([ownerUid, targetPeerUid]).delete();
+      await cacheDb.friends.delete([ownerUid, targetPeerUid]);
+
+      const convRows = await cacheDb.conversations.where("ownerUid").equals(ownerUid).toArray();
+      const toDelete = convRows
+        .filter(
+          (row) => row.data.peerUid === targetPeerUid || row.data.members.includes(targetPeerUid),
+        )
+        .map((row): [string, string] => [row.ownerUid, row.conversationId]);
+      if (toDelete.length > 0) {
+        await cacheDb.conversations.bulkDelete(toDelete);
+      }
+    },
+  );
 }
 
 export async function saveCachedFriends(ownerUid: string, friends: FriendRecord[]): Promise<void> {

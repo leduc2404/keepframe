@@ -12,7 +12,6 @@
     "core:window:allow-set-always-on-top",
     "core:window:allow-start-dragging",
     "core:event:default",
-    "notification:default",
-    "dialog:default"
+    "notification:default"
   ]
 }

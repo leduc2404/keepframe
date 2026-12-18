@@ -23,6 +23,7 @@ import {
   loadCachedFriends,
   loadCachedMoments,
   loadCachedProfile,
+  purgePeerOfflineCache,
   saveCachedFriends,
   saveCachedMoments,
   saveCachedProfile,
@@ -145,6 +146,7 @@ interface LocketContextValue {
   syncAll: () => Promise<void>;
   prependPostedMoment: (moment: MomentItem) => Promise<void>;
   removeMomentLocally: (momentUid: string) => Promise<void>;
+  purgePeerDataLocally: (targetUserUid: string) => Promise<void>;
   logout: () => Promise<void>;
   clearCache: () => Promise<void>;
 }
@@ -353,8 +355,12 @@ export function LocketProvider({ children }: { children: ReactNode }) {
       const session = await sdk.session.getSession();
       if (!session?.uid) {
         uidRef.current = null;
+        newestUidRef.current = null;
         setAuthStatus("unauthenticated");
         setUid(null);
+        setProfile(null);
+        setFriends([]);
+        setMoments([]);
         return;
       }
 
@@ -396,7 +402,7 @@ export function LocketProvider({ children }: { children: ReactNode }) {
       if (payload?.senderId && payload.senderId === WINDOW_ID) {
         return;
       }
-      if (Array.isArray(payload?.moments) && payload.moments.length > 0) {
+      if (Array.isArray(payload?.moments)) {
         const hydrated = payload.moments.map(hydrateMomentDates);
         setMoments(hydrated);
         newestUidRef.current = hydrated[0]?.momentUid ?? null;
@@ -607,10 +613,40 @@ export function LocketProvider({ children }: { children: ReactNode }) {
     [uid, profile],
   );
 
-  const removeMomentLocally = useCallback(async (momentUid: string) => {
-    setMoments((prev) => prev.filter((m) => m.momentUid !== momentUid));
-    await deleteCachedMoment(momentUid);
-  }, []);
+  const removeMomentLocally = useCallback(
+    async (momentUid: string) => {
+      setMoments((prev) => prev.filter((m) => m.momentUid !== momentUid));
+      if (uid) {
+        await deleteCachedMoment(uid, momentUid);
+      }
+    },
+    [uid],
+  );
+
+  const purgePeerDataLocally = useCallback(
+    async (targetUserUid: string) => {
+      if (!targetUserUid) return;
+      cursorsByKeyRef.current.delete(targetUserUid);
+      exhaustedByKeyRef.current.delete(targetUserUid);
+      setFriends((prev) => prev.filter((f) => f.uid !== targetUserUid));
+      setMoments((prev) => {
+        const next = prev.filter((m) => m.userUid !== targetUserUid);
+        newestUidRef.current = next[0]?.momentUid ?? null;
+        void broadcastAppEvent<MomentsUpdatedEvent>("locket:moments-updated", {
+          senderId: WINDOW_ID,
+          moments: next.slice(0, WIDGET_IPC_MOMENT_LIMIT),
+        });
+        return next;
+      });
+      if (uid) {
+        await purgePeerOfflineCache(uid, targetUserUid).catch(() => undefined);
+      }
+      window.dispatchEvent(
+        new CustomEvent("locket:peer-purged", { detail: { peerUid: targetUserUid } }),
+      );
+    },
+    [uid],
+  );
 
   const logout = useCallback(async () => {
     const prevUid = uidRef.current;
@@ -731,6 +767,7 @@ export function LocketProvider({ children }: { children: ReactNode }) {
       syncAll,
       prependPostedMoment,
       removeMomentLocally,
+      purgePeerDataLocally,
       logout,
       clearCache,
     }),
@@ -760,6 +797,7 @@ export function LocketProvider({ children }: { children: ReactNode }) {
       syncAll,
       prependPostedMoment,
       removeMomentLocally,
+      purgePeerDataLocally,
       logout,
       clearCache,
     ],

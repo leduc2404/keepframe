@@ -8,7 +8,11 @@ import type {
 } from "../models/chat.ts";
 import type { LocketCallableClient } from "../protocol/callable.ts";
 import { buildApiHeaders } from "../protocol/device.ts";
-import type { DecodedFirestoreDocument, FirestoreClient } from "../protocol/firestore.ts";
+import {
+  type DecodedFirestoreDocument,
+  type FirestoreClient,
+  assertSafeFirestoreId,
+} from "../protocol/firestore.ts";
 import { parseLocketTimestamp, wrapInt64 } from "../protocol/protobuf.ts";
 import type { SessionManager } from "../session/manager.ts";
 import type { UserModule } from "./user.ts";
@@ -126,6 +130,7 @@ export class ChatModule {
    * Reads chronological messages in a conversation from Firestore `(default)`.
    */
   public async getMessages(conversationId: string): Promise<ChatMessage[]> {
+    const safeConvId = assertSafeFirestoreId(conversationId, "conversationId");
     const myUid = await this.requireUid();
     const docs: DecodedFirestoreDocument[] = [];
     let pageToken: string | undefined;
@@ -133,7 +138,7 @@ export class ChatModule {
     do {
       const page = await this.firestore.listDocuments(
         FIRESTORE_DATABASE_DEFAULT,
-        `conversations/${conversationId}/messages`,
+        `conversations/${safeConvId}/messages`,
         {
           pageSize: 200,
           ...(pageToken !== undefined ? { pageToken } : {}),
@@ -282,12 +287,13 @@ export class ChatModule {
    * Builds the authenticated WebSocket URL and headers for `wss://api.locketcamera.com/wss_v2/chat`.
    */
   public async buildWebSocketConfig(otherUserId: string): Promise<ChatWebSocketConfig> {
+    const safeOtherUid = assertSafeFirestoreId(otherUserId, "otherUserId");
     const myUid = await this.requireUid();
     const token = await this.session.getValidIdToken();
     const device = await this.session.getDevice();
 
     const params = new URLSearchParams({
-      otherUserId,
+      otherUserId: safeOtherUid,
       userId: myUid,
     });
 

@@ -1,8 +1,10 @@
 import { LOCKET_API_BASE } from "../config/endpoints.ts";
-import { ApiError } from "../errors/index.ts";
+import { ApiError, ValidationError } from "../errors/index.ts";
 import type { SessionManager } from "../session/manager.ts";
 import type { HttpTransport } from "../transport/types.ts";
 import { buildAnalyticsPayload, buildApiHeaders } from "./device.ts";
+
+const SAFE_CALLABLE_ENDPOINT_RE = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/;
 
 export interface CallableEnvelope<T> {
   status: number;
@@ -41,7 +43,11 @@ export class LocketCallableClient {
   ): Promise<CallableEnvelope<T>> {
     const token = await this.session.getValidIdToken(retriedAuth);
     const device = await this.session.getDevice();
-    const url = `${LOCKET_API_BASE}/${endpoint.replace(/^\/+/, "")}`;
+    const normalizedEndpoint = endpoint.replace(/^\/+|\/+$/g, "");
+    if (!SAFE_CALLABLE_ENDPOINT_RE.test(normalizedEndpoint)) {
+      throw new ValidationError(`Invalid Locket callable endpoint "${endpoint}".`);
+    }
+    const url = `${LOCKET_API_BASE}/${normalizedEndpoint}`;
 
     const body = JSON.stringify({
       data: {

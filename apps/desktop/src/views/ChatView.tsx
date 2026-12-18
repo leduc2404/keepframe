@@ -15,7 +15,7 @@ import {
 } from "react";
 import { loadCachedConversations, saveCachedConversations } from "../lib/cache-db.ts";
 import { useLocket } from "../lib/client-context.tsx";
-import { formatRelativeTimeVi } from "../lib/media-utils.ts";
+import { formatRelativeTimeVi, sanitizeTrustedMediaUrl } from "../lib/media-utils.ts";
 import {
   connectChatWs,
   disconnectChatWs,
@@ -91,8 +91,25 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
     const onManualSync = () => {
       void loadConversations();
     };
+    const onPeerPurged = (ev: Event) => {
+      const peerUid = (ev as CustomEvent<{ peerUid?: string }>).detail?.peerUid;
+      if (!peerUid) return;
+      setConversations((prev) =>
+        prev.filter((c) => c.peerUid !== peerUid && !c.members.includes(peerUid)),
+      );
+      if (activePeerUidRef.current === peerUid) {
+        setActivePeerUid(null);
+        setActiveConvId(null);
+        setMessages([]);
+        setPreviewImageUrl(null);
+      }
+    };
     window.addEventListener("locket:manual-sync", onManualSync);
-    return () => window.removeEventListener("locket:manual-sync", onManualSync);
+    window.addEventListener("locket:peer-purged", onPeerPurged);
+    return () => {
+      window.removeEventListener("locket:manual-sync", onManualSync);
+      window.removeEventListener("locket:peer-purged", onPeerPurged);
+    };
   }, [loadConversations]);
 
   const loadMessages = useCallback(
@@ -416,10 +433,11 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
                     : "hover:bg-[var(--bg-elevated)] border border-transparent"
                 }`}
               >
-                {conv.peerProfile?.profilePictureUrl ? (
+                {sanitizeTrustedMediaUrl(conv.peerProfile?.profilePictureUrl) ? (
                   <img
-                    src={conv.peerProfile.profilePictureUrl}
-                    alt={conv.peerProfile.displayName}
+                    src={sanitizeTrustedMediaUrl(conv.peerProfile?.profilePictureUrl) ?? ""}
+                    alt={conv.peerProfile?.displayName ?? ""}
+                    referrerPolicy="no-referrer"
                     className="h-10 w-10 shrink-0 rounded-full object-cover"
                     loading="lazy"
                     decoding="async"
@@ -475,10 +493,11 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
                         : "hover:bg-[var(--bg-elevated)] border border-transparent"
                     }`}
                   >
-                    {friend.profile?.profilePictureUrl ? (
+                    {sanitizeTrustedMediaUrl(friend.profile?.profilePictureUrl) ? (
                       <img
-                        src={friend.profile.profilePictureUrl}
+                        src={sanitizeTrustedMediaUrl(friend.profile?.profilePictureUrl) ?? ""}
                         alt={name}
+                        referrerPolicy="no-referrer"
                         className="h-8 w-8 shrink-0 rounded-full object-cover"
                         loading="lazy"
                         decoding="async"
@@ -548,16 +567,17 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
                       : "border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
                   }`}
                 >
-                  {msg.thumbnailUrl ? (
+                  {sanitizeTrustedMediaUrl(msg.thumbnailUrl) ? (
                     <button
                       type="button"
-                      onClick={() => setPreviewImageUrl(msg.thumbnailUrl)}
+                      onClick={() => setPreviewImageUrl(sanitizeTrustedMediaUrl(msg.thumbnailUrl))}
                       aria-label="Phóng to ảnh Locket"
                       className="mb-2 block overflow-hidden rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--accent-amber)]"
                     >
                       <img
-                        src={msg.thumbnailUrl}
+                        src={sanitizeTrustedMediaUrl(msg.thumbnailUrl) ?? ""}
                         alt="Moment đính kèm"
+                        referrerPolicy="no-referrer"
                         className="h-40 w-40 object-cover transition hover:scale-105"
                         loading="lazy"
                         decoding="async"
@@ -676,8 +696,9 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
               <X className="h-4 w-4" />
             </button>
             <img
-              src={previewImageUrl}
+              src={sanitizeTrustedMediaUrl(previewImageUrl) ?? ""}
               alt="Moment phóng to"
+              referrerPolicy="no-referrer"
               className="max-h-[85vh] max-w-[85vw] rounded-2xl border border-white/15 object-contain shadow-2xl"
               loading="lazy"
               decoding="async"

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useLocket } from "../lib/client-context.tsx";
+import { sanitizeTrustedMediaUrl } from "../lib/media-utils.ts";
 
 interface FriendsViewProps {
   onOpenFeedForFriend: (uid: string) => void;
@@ -24,7 +25,8 @@ interface FriendsViewProps {
 type FriendsSubTab = "friends" | "requests" | "discover" | "blocked";
 
 export function FriendsView({ onOpenFeedForFriend, onOpenChatWithFriend }: FriendsViewProps) {
-  const { client, profile, friends, friendRequests, refreshFriends } = useLocket();
+  const { client, profile, friends, friendRequests, refreshFriends, purgePeerDataLocally } =
+    useLocket();
   const [subTab, setSubTab] = useState<FriendsSubTab>("friends");
   const [query, setQuery] = useState("");
   const [lookupUsername, setLookupUsername] = useState("");
@@ -244,10 +246,11 @@ export function FriendsView({ onOpenFeedForFriend, onOpenChatWithFriend }: Frien
                 className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4"
               >
                 <div className="flex items-center gap-3">
-                  {f.profile?.profilePictureUrl ? (
+                  {sanitizeTrustedMediaUrl(f.profile?.profilePictureUrl) ? (
                     <img
-                      src={f.profile.profilePictureUrl}
-                      alt={f.profile.displayName}
+                      src={sanitizeTrustedMediaUrl(f.profile?.profilePictureUrl) ?? ""}
+                      alt={f.profile?.displayName ?? f.uid}
+                      referrerPolicy="no-referrer"
                       className="h-11 w-11 rounded-full border border-[var(--border-hairline)] object-cover"
                       loading="lazy"
                       decoding="async"
@@ -313,8 +316,11 @@ export function FriendsView({ onOpenFeedForFriend, onOpenChatWithFriend }: Frien
                         client &&
                         void runAction(
                           f.uid,
-                          () => client.friends.removeFriend(f.uid),
-                          "Đã hủy kết bạn.",
+                          async () => {
+                            await client.friends.removeFriend(f.uid);
+                            await purgePeerDataLocally(f.uid);
+                          },
+                          "Đã hủy kết bạn và dọn dữ liệu bộ đệm.",
                         )
                       }
                       className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--danger)]"
@@ -330,8 +336,11 @@ export function FriendsView({ onOpenFeedForFriend, onOpenChatWithFriend }: Frien
                         client &&
                         void runAction(
                           f.uid,
-                          () => client.friends.blockUser(f.uid),
-                          "Đã chặn người dùng.",
+                          async () => {
+                            await client.friends.blockUser(f.uid);
+                            await purgePeerDataLocally(f.uid);
+                          },
+                          "Đã chặn người dùng và xóa khỏi bộ đệm.",
                         )
                       }
                       className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--danger)]"
@@ -365,10 +374,11 @@ export function FriendsView({ onOpenFeedForFriend, onOpenChatWithFriend }: Frien
                     className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2.5"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      {req.profile?.profilePictureUrl ? (
+                      {sanitizeTrustedMediaUrl(req.profile?.profilePictureUrl) ? (
                         <img
-                          src={req.profile.profilePictureUrl}
-                          alt={req.profile.displayName}
+                          src={sanitizeTrustedMediaUrl(req.profile?.profilePictureUrl) ?? ""}
+                          alt={req.profile?.displayName ?? req.uid}
+                          referrerPolicy="no-referrer"
                           className="h-9 w-9 shrink-0 rounded-full object-cover"
                           loading="lazy"
                           decoding="async"
@@ -503,10 +513,11 @@ export function FriendsView({ onOpenFeedForFriend, onOpenChatWithFriend }: Frien
               {foundUser ? (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-amber)] bg-[var(--bg-canvas)] p-3">
                   <div className="flex min-w-0 items-center gap-3">
-                    {foundUser.profilePictureUrl ? (
+                    {sanitizeTrustedMediaUrl(foundUser.profilePictureUrl) ? (
                       <img
-                        src={foundUser.profilePictureUrl}
+                        src={sanitizeTrustedMediaUrl(foundUser.profilePictureUrl) ?? ""}
                         alt={foundUser.displayName}
+                        referrerPolicy="no-referrer"
                         className="h-11 w-11 shrink-0 rounded-full object-cover"
                         loading="lazy"
                         decoding="async"
@@ -619,10 +630,11 @@ export function FriendsView({ onOpenFeedForFriend, onOpenChatWithFriend }: Frien
                       className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3"
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
-                        {rec.profile?.profilePictureUrl ? (
+                        {sanitizeTrustedMediaUrl(rec.profile?.profilePictureUrl) ? (
                           <img
-                            src={rec.profile.profilePictureUrl}
+                            src={sanitizeTrustedMediaUrl(rec.profile?.profilePictureUrl) ?? ""}
                             alt={name}
+                            referrerPolicy="no-referrer"
                             className="h-10 w-10 shrink-0 rounded-full object-cover"
                             loading="lazy"
                             decoding="async"

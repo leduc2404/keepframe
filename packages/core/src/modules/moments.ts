@@ -17,7 +17,11 @@ import {
   normalizeRollcallPost,
 } from "../models/rollcall.ts";
 import type { LocketCallableClient } from "../protocol/callable.ts";
-import type { DecodedFirestoreDocument, FirestoreClient } from "../protocol/firestore.ts";
+import {
+  type DecodedFirestoreDocument,
+  type FirestoreClient,
+  assertSafeFirestoreId,
+} from "../protocol/firestore.ts";
 import { parseLocketTimestamp, wrapInt64 } from "../protocol/protobuf.ts";
 import type { SessionManager } from "../session/manager.ts";
 import type { FriendsModule } from "./friends.ts";
@@ -442,12 +446,13 @@ export class MomentsModule {
   }
 
   public async getMomentViews(momentUid: string): Promise<MomentViewsResult> {
+    const safeMomentUid = assertSafeFirestoreId(momentUid, "momentUid");
     const [viewsRes, reactionDocs] = await Promise.all([
       this.callable.call<Record<string, unknown>>("getMomentViews", {
-        moment_uid: momentUid,
+        moment_uid: safeMomentUid,
       }),
       this.firestore
-        .listDocuments(FIRESTORE_DATABASE_DEFAULT, `moments/${momentUid}/reactions`, {
+        .listDocuments(FIRESTORE_DATABASE_DEFAULT, `moments/${safeMomentUid}/reactions`, {
           pageSize: 200,
         })
         .catch(() => ({ documents: [], nextPageToken: undefined })),

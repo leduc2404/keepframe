@@ -11,7 +11,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useLocket } from "../lib/client-context.tsx";
-import { formatRelativeTimeVi } from "../lib/media-utils.ts";
+import { formatRelativeTimeVi, sanitizeTrustedMediaUrl } from "../lib/media-utils.ts";
 import { toggleDesktopWidget } from "../lib/runtime.ts";
 import { KeepframeLogo } from "./KeepframeLogo.tsx";
 
@@ -34,6 +34,7 @@ const NAV_ITEMS: { id: AppTab; label: string; icon: typeof LayoutGrid }[] = [
 
 export function AppShell({ activeTab, onSelectTab, children }: AppShellProps) {
   const { profile, friendRequests, lastSyncAt, feedLoading, syncAll } = useLocket();
+  const safeAvatar = sanitizeTrustedMediaUrl(profile?.profilePictureUrl);
   const pendingCount = friendRequests.incoming.length;
   const [justSynced, setJustSynced] = useState(false);
   const syncBadgeTimerRef = useRef<number | null>(null);
@@ -115,10 +116,11 @@ export function AppShell({ activeTab, onSelectTab, children }: AppShellProps) {
           </button>
 
           <div className="flex items-center gap-2.5 rounded-xl bg-[var(--bg-elevated)] px-2.5 py-2">
-            {profile?.profilePictureUrl ? (
+            {safeAvatar ? (
               <img
-                src={profile.profilePictureUrl}
-                alt={profile.displayName}
+                src={safeAvatar}
+                alt={profile?.displayName ?? "Keepframe User"}
+                referrerPolicy="no-referrer"
                 className="h-8 w-8 rounded-full object-cover border border-[var(--border-hairline)]"
               />
             ) : (

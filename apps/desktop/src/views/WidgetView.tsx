@@ -17,7 +17,7 @@ import { type WheelEvent, useEffect, useRef, useState } from "react";
 import { KeepframeLogo } from "../components/KeepframeLogo.tsx";
 import { OverlayPill } from "../components/OverlayPill.tsx";
 import { useLocket } from "../lib/client-context.tsx";
-import { formatRelativeTimeVi } from "../lib/media-utils.ts";
+import { formatRelativeTimeVi, sanitizeTrustedMediaUrl } from "../lib/media-utils.ts";
 import {
   type PlatformInfo,
   broadcastAppEvent,
@@ -69,7 +69,10 @@ export function WidgetView() {
 
   const active = moments[index] ?? moments[0] ?? null;
   const authorName = active?.author?.displayName ?? "Keepframe Widget";
-  const authorAvatar = active?.author?.profilePictureUrl ?? null;
+  const authorAvatar = sanitizeTrustedMediaUrl(active?.author?.profilePictureUrl);
+  const safeVideoUrl = sanitizeTrustedMediaUrl(active?.videoUrl);
+  const safePosterUrl = sanitizeTrustedMediaUrl(active?.thumbnailUrl);
+  const safeImageUrl = sanitizeTrustedMediaUrl(active?.imageUrl ?? active?.thumbnailUrl);
 
   async function handleQuickReact(emoji: string) {
     if (!client || !active) return;
@@ -144,22 +147,23 @@ export function WidgetView() {
             </div>
           ) : active ? (
             <>
-              {active.videoUrl ? (
+              {safeVideoUrl ? (
                 <video
                   key={active.momentUid}
-                  src={active.videoUrl}
-                  poster={active.thumbnailUrl ?? undefined}
+                  src={safeVideoUrl}
+                  poster={safePosterUrl ?? undefined}
                   autoPlay
                   loop
                   muted={muted}
                   playsInline
                   className="h-full w-full object-cover"
                 />
-              ) : (active.imageUrl ?? active.thumbnailUrl) ? (
+              ) : safeImageUrl ? (
                 <img
-                  src={active.imageUrl ?? active.thumbnailUrl ?? ""}
+                  src={safeImageUrl}
                   alt={active.caption || "Locket widget"}
                   decoding="async"
+                  referrerPolicy="no-referrer"
                   className="h-full w-full object-cover"
                 />
               ) : null}
@@ -196,6 +200,7 @@ export function WidgetView() {
                   <img
                     src={authorAvatar}
                     alt={authorName}
+                    referrerPolicy="no-referrer"
                     className="h-7 w-7 rounded-full object-cover ring-2 ring-white/80"
                   />
                 ) : (
@@ -227,7 +232,7 @@ export function WidgetView() {
 
             {/* Compact Floating Action Controls */}
             <div className="flex shrink-0 items-center gap-0.5 rounded-full border border-white/15 bg-black/50 p-1 backdrop-blur-md opacity-80 transition-opacity duration-200 group-hover:opacity-100">
-              {active?.videoUrl ? (
+              {safeVideoUrl ? (
                 <button
                   type="button"
                   onClick={() => setMuted((m) => !m)}

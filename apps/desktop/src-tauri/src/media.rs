@@ -1,16 +1,20 @@
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
+use futures_util::StreamExt;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tauri::{AppHandle, Emitter, State};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tauri_plugin_dialog::DialogExt;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
-use crate::http::HttpState;
+use crate::http::{validate_allowed_media_url, HttpState};
 
 const TARGET_VIDEO_BYTES: f64 = 5_650_000.0;
 const MAX_INPUT_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_INPUT_VIDEO_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_REMOTE_MEDIA_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,6 +85,40 @@ fn format_ffmpeg_missing_error(ffmpeg_bin: &str, err: &std::io::Error) -> String
             "Không thể chạy FFmpeg ({ffmpeg_bin}): {err}. Hãy cài FFmpeg vào PATH hoặc đặt tại C:\\ffmpeg\\bin\\ffmpeg.exe."
         )
     }
+}
+
+/// Sanitizes a suggested filename before passing it to the OS Save Dialog so no path
+/// separators (POSIX `/` or Windows `\`), traversal sequences, or control characters can
+/// influence the default target on any OS.
+fn sanitize_suggested_filename(raw: &str) -> String {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or("locket_media.webp");
+    let cleaned: String = base
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        .collect();
+    let trimmed = cleaned.trim_matches('.');
+    if trimmed.is_empty() {
+        "locket_media.webp".to_string()
+    } else {
+        trimmed.chars().take(120).collect()
+    }
+}
+
+fn validate_video_input_path(path: &Path) -> Result<PathBuf, String> {
+    let canonical =
+        std::fs::canonicalize(path).map_err(|e| format!("Không tìm thấy file video hợp lệ: {e}"))?;
+    let meta = std::fs::metadata(&canonical)
+        .map_err(|e| format!("Không thể kiểm tra file video: {e}"))?;
+    if !meta.is_file() {
+        return Err("Đường dẫn đã chọn không phải tệp video hợp lệ.".to_string());
+    }
+    if meta.len() == 0 {
+        return Err("File video rỗng.".to_string());
+    }
+    if meta.len() > MAX_INPUT_VIDEO_BYTES {
+        return Err("File video vượt quá giới hạn tối đa 512 MB.".to_string());
+    }
+    Ok(canonical)
 }
 
 /// Decodes PNG/JPEG bytes and encodes them as real lossy WebP via libwebp.
@@ -175,17 +213,33 @@ async fn has_hevc_encoder(ffmpeg_bin: &str) -> bool {
     }
 }
 
+/// Opens the native OS file picker inside Rust (preventing untrusted WebView code from
+/// passing arbitrary paths/FFmpeg flags) and compresses the user-selected video < 6 MB.
 #[tauri::command]
-pub async fn compress_video_for_locket(
+pub async fn pick_and_compress_video_for_locket(
     app: AppHandle,
-    input_path: String,
     priority: Option<String>,
-) -> Result<CompressedVideoResult, String> {
+) -> Result<Option<CompressedVideoResult>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Chọn video cần nén (< 6 MB) cho Locket")
+        .add_filter("Video", &["mp4", "mov", "mkv", "webm", "avi", "m4v"])
+        .pick_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+
+    let Some(picked_file) = rx.await.map_err(|_| "Hộp thoại chọn video đã bị hủy.".to_string())?
+    else {
+        return Ok(None);
+    };
+    let raw_path = picked_file
+        .into_path()
+        .map_err(|e| format!("Không thể truy cập đường dẫn video đã chọn: {e}"))?;
+    let canonical = validate_video_input_path(&raw_path)?;
+    let input_path = canonical.to_string_lossy().to_string();
+
     let ffmpeg = resolve_ffmpeg_bin();
-    let in_path = PathBuf::from(&input_path);
-    if !in_path.exists() {
-        return Err(format!("Input video not found: {input_path}"));
-    }
 
     let _ = app.emit(
         "media:compress-progress",
@@ -267,7 +321,7 @@ pub async fn compress_video_for_locket(
     let codec_name = if use_hevc { "hevc" } else { "h264" };
     let preset = if duration > 180.0 { "veryfast" } else { "fast" };
 
-    let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input_path.clone()];
+    let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input_path];
     if use_hevc {
         args.extend([
             "-c:v".into(),
@@ -306,7 +360,7 @@ pub async fn compress_video_for_locket(
             "-b:v".into(),
             format!("{video_kbps}k"),
             "-maxrate".into(),
-            format!("{}k", (video_kbps as f64 * 1.15) as u32),
+            format!("{video_kbps}k"),
             "-bufsize".into(),
             format!("{}k", (video_kbps as f64 * 1.8) as u32),
             "-g".into(),
@@ -415,10 +469,11 @@ pub async fn compress_video_for_locket(
             .status()
             .await;
         if let Ok(png_bytes) = tokio::fs::read(&out_thumb_png).await {
-            if let Ok(encoded) =
-                tokio::task::spawn_blocking(move || transcode_image_bytes_to_webp(&png_bytes, 84.0))
-                    .await
-                    .unwrap_or_else(|_| Err(String::new()))
+            if let Ok(encoded) = tokio::task::spawn_blocking(move || {
+                transcode_image_bytes_to_webp(&png_bytes, 84.0)
+            })
+            .await
+            .unwrap_or_else(|_| Err(String::new()))
             {
                 thumb_bytes = encoded;
             }
@@ -441,24 +496,48 @@ pub async fn compress_video_for_locket(
         },
     );
 
-    Ok(CompressedVideoResult {
+    Ok(Some(CompressedVideoResult {
         size_bytes: video_bytes.len(),
         video_base64: BASE64.encode(&video_bytes),
         thumbnail_base64: BASE64.encode(&thumb_bytes),
         duration_sec: duration,
         codec: codec_name.into(),
-    })
+    }))
 }
 
+/// Validates that `url` points to a trusted Locket/Firebase media CDN, asks the user
+/// for the destination path via the native OS Save Dialog (blocking arbitrary file writes),
+/// and streams the download with a hard 64 MB cap.
 #[tauri::command]
-pub async fn save_remote_media(
+pub async fn pick_and_save_remote_media(
+    app: AppHandle,
     state: State<'_, HttpState>,
     url: String,
-    dest_path: String,
-) -> Result<(), String> {
+    suggested_filename: String,
+) -> Result<bool, String> {
+    let validated_url = validate_allowed_media_url(&url)?;
+    let safe_name = sanitize_suggested_filename(&suggested_filename);
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Lưu ảnh / video Locket")
+        .set_file_name(&safe_name)
+        .save_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+
+    let Some(picked_dest) = rx.await.map_err(|_| "Hộp thoại lưu file đã bị hủy.".to_string())?
+    else {
+        return Ok(false);
+    };
+    let dest_path = picked_dest
+        .into_path()
+        .map_err(|e| format!("Không thể truy cập đường dẫn lưu file: {e}"))?;
+
     let resp = state
-        .client
-        .get(&url)
+        .media_client
+        .get(validated_url)
         .send()
         .await
         .map_err(|e| format!("Tải media thất bại: {e}"))?;
@@ -467,15 +546,60 @@ pub async fn save_remote_media(
         return Err(format!("HTTP {} khi tải media", resp.status()));
     }
 
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("Đọc dữ liệu media thất bại: {e}"))?;
+    if let Some(len) = resp.content_length() {
+        if len > MAX_REMOTE_MEDIA_BYTES {
+            return Err("File media vượt quá giới hạn an toàn 64 MB.".to_string());
+        }
+    }
 
-    tokio::fs::write(&dest_path, &bytes)
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let mut tmp_os = dest_path.as_os_str().to_os_string();
+    tmp_os.push(format!(".keepframe.{}.{stamp}.tmp", std::process::id()));
+    let tmp_path = PathBuf::from(tmp_os);
+    let mut file = tokio::fs::File::create(&tmp_path)
         .await
-        .map_err(|e| format!("Không thể ghi file: {e}"))?;
-    Ok(())
+        .map_err(|e| format!("Không thể tạo file tạm: {e}"))?;
+
+    let mut written: u64 = 0;
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = match chunk_res {
+            Ok(c) => c,
+            Err(e) => {
+                drop(file);
+                let _ = tokio::fs::remove_file(&tmp_path).await;
+                return Err(format!("Đọc dữ liệu media thất bại: {e}"));
+            }
+        };
+        written = written.saturating_add(chunk.len() as u64);
+        if written > MAX_REMOTE_MEDIA_BYTES {
+            drop(file);
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            return Err("File media vượt quá giới hạn an toàn 64 MB.".to_string());
+        }
+        if let Err(e) = file.write_all(&chunk).await {
+            drop(file);
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            return Err(format!("Không thể ghi file: {e}"));
+        }
+    }
+
+    if let Err(e) = file.flush().await {
+        drop(file);
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(format!("Không thể đồng bộ dữ liệu file: {e}"));
+    }
+    drop(file);
+
+    if let Err(e) = tokio::fs::rename(&tmp_path, &dest_path).await {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(format!("Không thể lưu file tới vị trí đã chọn: {e}"));
+    }
+
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -504,5 +628,28 @@ mod tests {
     fn rejects_empty_and_invalid_image_buffers() {
         assert!(transcode_image_bytes_to_webp(&[], 85.0).is_err());
         assert!(transcode_image_bytes_to_webp(b"not-an-image", 85.0).is_err());
+    }
+
+    #[test]
+    fn sanitizes_suggested_filenames_against_traversal() {
+        assert_eq!(
+            sanitize_suggested_filename("../../.bashrc"),
+            "bashrc"
+        );
+        assert_eq!(
+            sanitize_suggested_filename("C:\\Users\\evil\\..\\startup.bat"),
+            "startup.bat"
+        );
+        assert_eq!(
+            sanitize_suggested_filename("locket_abc123.mp4"),
+            "locket_abc123.mp4"
+        );
+        assert_eq!(sanitize_suggested_filename("..."), "locket_media.webp");
+    }
+
+    #[test]
+    fn rejects_missing_or_directory_video_inputs() {
+        assert!(validate_video_input_path(Path::new("/nonexistent/video.mp4")).is_err());
+        assert!(validate_video_input_path(&std::env::temp_dir()).is_err());
     }
 }

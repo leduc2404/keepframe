@@ -138,9 +138,11 @@ export {
   type FirestoreDocument,
   type ListDocumentsOptions,
   type ListDocumentsResult,
+  assertSafeFirestoreId,
   decodeDocument,
   decodeFirestoreFields,
   decodeFirestoreValue,
+  encodeFirestorePath,
 } from "./protocol/firestore.ts";
 export {
   type LocketJwtPayload,

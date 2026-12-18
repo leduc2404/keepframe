@@ -10,12 +10,14 @@ import {
 } from "@keepframe/core";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
-import { open as openFileDialog, save } from "@tauri-apps/plugin-dialog";
 import {
   isPermissionGranted,
   requestPermission,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
+import { sanitizeTrustedMediaUrl } from "./security-sanitize.ts";
+
+const DEV_BRIDGE_HEADERS = { "X-Keepframe-Dev": "1" } as const;
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -79,7 +81,7 @@ export class DesktopHttpTransport implements HttpTransport {
     try {
       const response = await fetch("/__keepframe_dev/http", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...DEV_BRIDGE_HEADERS },
         body: JSON.stringify({
           method: req.method,
           url: req.url,
@@ -121,7 +123,7 @@ export class DesktopSessionStore implements SessionStore {
       raw = await invoke<string | null>("load_session_json");
     } else {
       try {
-        const res = await fetch("/__keepframe_dev/session");
+        const res = await fetch("/__keepframe_dev/session", { headers: DEV_BRIDGE_HEADERS });
         if (res.ok) {
           raw = await res.text();
         }
@@ -158,7 +160,7 @@ export class DesktopSessionStore implements SessionStore {
     try {
       await fetch("/__keepframe_dev/session", {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...DEV_BRIDGE_HEADERS },
         body: serialized,
       });
     } catch {
@@ -172,7 +174,10 @@ export class DesktopSessionStore implements SessionStore {
       return;
     }
     try {
-      await fetch("/__keepframe_dev/session", { method: "DELETE" });
+      await fetch("/__keepframe_dev/session", {
+        method: "DELETE",
+        headers: DEV_BRIDGE_HEADERS,
+      });
     } catch {
       localStorage.removeItem(LOCAL_STORAGE_SESSION_KEY);
     }
@@ -203,7 +208,7 @@ export async function resolveDesktopFirebaseKeyConfig(): Promise<
       return { apiKey: savedLocal.trim(), platform: "ios" };
     }
     try {
-      const res = await fetch("/__keepframe_dev/env");
+      const res = await fetch("/__keepframe_dev/env", { headers: DEV_BRIDGE_HEADERS });
       if (res.ok) {
         const data = (await res.json()) as { firebaseApiKey?: string };
         if (data.firebaseApiKey) {
@@ -245,20 +250,7 @@ export async function pickAndExtractFirebaseKeyFromApk(): Promise<DesktopFirebas
       "Trích xuất trực tiếp từ gói cài đặt chỉ khả dụng trên ứng dụng Keepframe Desktop. Trên bản preview trình duyệt, vui lòng dán trực tiếp API Key.",
     );
   }
-  const selected = await openFileDialog({
-    multiple: false,
-    title: "Chọn gói cài đặt Locket (.apk, .xapk, .ipa) hoặc GoogleService-Info.plist",
-    filters: [
-      {
-        name: "Gói cài đặt & cấu hình Locket",
-        extensions: ["apk", "xapk", "apkm", "ipa", "plist", "json"],
-      },
-    ],
-  });
-  if (!selected || typeof selected !== "string") {
-    return null;
-  }
-  return invoke<DesktopFirebaseKeyConfig>("extract_firebase_key_from_apk", { apkPath: selected });
+  return invoke<DesktopFirebaseKeyConfig | null>("pick_and_extract_firebase_key");
 }
 
 export interface PlatformInfo {
@@ -402,19 +394,21 @@ export async function sendDesktopNotification(title: string, body: string): Prom
 
 export async function saveMediaToDisk(url: string, suggestedFilename: string): Promise<boolean> {
   if (isTauriRuntime()) {
-    const dest = await save({
-      defaultPath: suggestedFilename,
+    return invoke<boolean>("pick_and_save_remote_media", {
+      url,
+      suggestedFilename,
     });
-    if (!dest) return false;
-    await invoke("save_remote_media", { url, destPath: dest });
-    return true;
   }
 
+  const safeUrl = sanitizeTrustedMediaUrl(url);
+  if (!safeUrl) {
+    throw new Error("Chặn tải media từ nguồn ngoài danh sách tin cậy.");
+  }
   const a = document.createElement("a");
-  a.href = url;
+  a.href = safeUrl;
   a.download = suggestedFilename;
   a.target = "_blank";
-  a.rel = "noreferrer";
+  a.rel = "noopener noreferrer";
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -428,10 +422,9 @@ export interface CompressedVideoOutput {
   codec: string;
 }
 
-export async function compressVideoWithSidecar(
-  filePath: string,
+export async function pickAndCompressVideoWithSidecar(
   priority: "balanced" | "video" | "audio",
-): Promise<CompressedVideoOutput> {
+): Promise<CompressedVideoOutput | null> {
   if (!isTauriRuntime()) {
     throw new Error(
       "Nén video FFmpeg chạy native trong ứng dụng Tauri desktop. Trong chế độ preview trình duyệt, vui lòng chọn video dưới 6 MB.",
@@ -443,10 +436,11 @@ export async function compressVideoWithSidecar(
     sizeBytes: number;
     durationSec: number;
     codec: string;
-  }>("compress_video_for_locket", {
-    inputPath: filePath,
+  } | null>("pick_and_compress_video_for_locket", {
     priority,
   });
+
+  if (!res) return null;
 
   return {
     videoBytes: base64ToUint8(res.videoBase64),

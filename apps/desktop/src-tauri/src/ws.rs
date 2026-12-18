@@ -1,4 +1,5 @@
 use futures_util::StreamExt;
+use reqwest::Url;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -35,6 +36,28 @@ pub struct WsMessagePayload {
     pub raw: String,
 }
 
+pub fn validate_allowed_ws_url(raw: &str) -> Result<Url, String> {
+    let parsed = Url::parse(raw.trim()).map_err(|e| format!("Invalid WebSocket URL: {e}"))?;
+    if parsed.scheme() != "wss" {
+        return Err("Chặn WebSocket không mã hóa (chỉ cho phép wss://).".to_string());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("URL WebSocket không hợp lệ.".to_string());
+    }
+    if !matches!(parsed.port(), None | Some(443)) {
+        return Err("Chặn cổng WebSocket không hợp lệ.".to_string());
+    }
+    let host_ok = parsed
+        .host_str()
+        .map(|h| h.eq_ignore_ascii_case("api.locketcamera.com"))
+        .unwrap_or(false);
+    let path_ok = parsed.path() == "/wss_v2/chat" || parsed.path().starts_with("/wss_v2/chat/");
+    if !host_ok || !path_ok {
+        return Err("Chặn kết nối WebSocket tới địa chỉ ngoài máy chủ chat Locket.".to_string());
+    }
+    Ok(parsed)
+}
+
 #[tauri::command]
 pub async fn chat_ws_connect(
     app: AppHandle,
@@ -42,6 +65,8 @@ pub async fn chat_ws_connect(
     url: String,
     headers: HashMap<String, String>,
 ) -> Result<(), String> {
+    let validated_url = validate_allowed_ws_url(&url)?;
+
     {
         let mut guard = manager.active_task.lock().await;
         if let Some(handle) = guard.take() {
@@ -49,11 +74,15 @@ pub async fn chat_ws_connect(
         }
     }
 
-    let mut request = url
+    let mut request = validated_url
+        .as_str()
         .into_client_request()
         .map_err(|e| format!("Invalid WebSocket URL: {e}"))?;
 
     for (k, v) in headers {
+        if k.eq_ignore_ascii_case("host") {
+            continue;
+        }
         if let (Ok(name), Ok(val)) = (
             HeaderName::from_bytes(k.as_bytes()),
             HeaderValue::from_str(&v),
@@ -152,4 +181,32 @@ pub async fn chat_ws_disconnect(
         },
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_allowed_ws_url;
+
+    #[test]
+    fn allows_only_official_locket_chat_wss_endpoint() {
+        assert!(validate_allowed_ws_url(
+            "wss://api.locketcamera.com/wss_v2/chat?otherUserId=b&userId=a"
+        )
+        .is_ok());
+
+        let blocked = [
+            "ws://api.locketcamera.com/wss_v2/chat",
+            "ws://127.0.0.1:9222/devtools/browser",
+            "wss://evil.example/wss_v2/chat",
+            "wss://api.locketcamera.com/other_path",
+            "wss://api.locketcamera.com:8443/wss_v2/chat",
+            "wss://user@api.locketcamera.com/wss_v2/chat",
+        ];
+        for u in blocked {
+            assert!(
+                validate_allowed_ws_url(u).is_err(),
+                "Expected WebSocket URL to be blocked: {u}"
+            );
+        }
+    }
 }

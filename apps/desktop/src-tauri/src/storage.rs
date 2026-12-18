@@ -1,10 +1,15 @@
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Cursor, Read, Seek};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 use zip::ZipArchive;
 
 use crate::http::HttpState;
@@ -13,6 +18,363 @@ const LOCKET_BUNDLE_ID: &str = "com.locket.Locket";
 const LOCKET_FIREBASE_PROJECT_ID: &str = "locket-4252a";
 const FIREBASE_PROJECT_CONFIG_URL: &str =
     "https://www.googleapis.com/identitytoolkit/v3/relyingparty/getProjectConfig";
+const SESSION_ENC_FORMAT: &str = "keepframe-session-enc-v1";
+const SESSION_ENC_AAD: &[u8] = b"keepframe-session-v1";
+const MAX_PLAIN_CONFIG_BYTES: u64 = 20 * 1024 * 1024;
+const MAX_ZIP_CERT_BYTES: usize = 512 * 1024;
+const MAX_ZIP_ENTRY_BYTES: usize = 40 * 1024 * 1024;
+const MAX_ZIP_NESTED_APK_BYTES: usize = 140 * 1024 * 1024;
+const MAX_ZIP_TOTAL_SCAN_BYTES: usize = 250 * 1024 * 1024;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct EncryptedSessionEnvelope {
+    format: String,
+    backend: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nonce: Option<String>,
+    ciphertext: String,
+}
+
+#[derive(Debug)]
+struct ScanBudget {
+    remaining_bytes: usize,
+}
+
+impl ScanBudget {
+    fn new(max_bytes: usize) -> Self {
+        Self {
+            remaining_bytes: max_bytes,
+        }
+    }
+}
+
+/// Reads at most `max_entry_bytes` (and never exceeding `budget.remaining_bytes`) from `reader`,
+/// defending against forged ZIP `uncompressed_size` headers and cumulative zip-bomb amplification.
+fn read_bounded_bytes<R: Read>(
+    reader: &mut R,
+    max_entry_bytes: usize,
+    budget: &mut ScanBudget,
+) -> Result<Option<Vec<u8>>, String> {
+    let cap = max_entry_bytes.min(budget.remaining_bytes);
+    if cap == 0 {
+        return Err("Gói cài đặt vượt quá ngân sách giải nén an toàn (250 MB).".to_string());
+    }
+    let mut buf = Vec::new();
+    let mut limited = reader.take((cap as u64).saturating_add(1));
+    limited
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("Không thể đọc dữ liệu bên trong gói cài đặt: {e}"))?;
+    if buf.len() > cap {
+        if cap < max_entry_bytes {
+            return Err("Gói cài đặt vượt quá ngân sách giải nén an toàn (250 MB).".to_string());
+        }
+        return Ok(None);
+    }
+    budget.remaining_bytes = budget.remaining_bytes.saturating_sub(buf.len());
+    Ok(Some(buf))
+}
+
+#[allow(dead_code)]
+fn encrypt_aes256_gcm(key_bytes: &[u8; 32], plaintext: &[u8]) -> Result<([u8; 12], Vec<u8>), String> {
+    let rng = SystemRandom::new();
+    let mut nonce_bytes = [0u8; 12];
+    rng.fill(&mut nonce_bytes)
+        .map_err(|_| "Không thể tạo nonce ngẫu nhiên cho phiên đăng nhập.".to_string())?;
+    let unbound = UnboundKey::new(&AES_256_GCM, key_bytes)
+        .map_err(|_| "Khóa AES-256-GCM không hợp lệ.".to_string())?;
+    let key = LessSafeKey::new(unbound);
+    let mut in_out = plaintext.to_vec();
+    key.seal_in_place_append_tag(
+        Nonce::assume_unique_for_key(nonce_bytes),
+        Aad::from(SESSION_ENC_AAD),
+        &mut in_out,
+    )
+    .map_err(|_| "Không thể mã hóa phiên đăng nhập.".to_string())?;
+    Ok((nonce_bytes, in_out))
+}
+
+#[allow(dead_code)]
+fn decrypt_aes256_gcm(
+    key_bytes: &[u8; 32],
+    nonce_bytes: &[u8],
+    ciphertext: &[u8],
+) -> Result<Vec<u8>, String> {
+    let nonce_arr: [u8; 12] = nonce_bytes
+        .try_into()
+        .map_err(|_| "Nonce giải mã phiên không hợp lệ.".to_string())?;
+    let unbound = UnboundKey::new(&AES_256_GCM, key_bytes)
+        .map_err(|_| "Khóa AES-256-GCM không hợp lệ.".to_string())?;
+    let key = LessSafeKey::new(unbound);
+    let mut in_out = ciphertext.to_vec();
+    let plain = key
+        .open_in_place(
+            Nonce::assume_unique_for_key(nonce_arr),
+            Aad::from(SESSION_ENC_AAD),
+            &mut in_out,
+        )
+        .map_err(|_| "Giải mã phiên thất bại (dữ liệu bị sửa đổi hoặc sai khóa).".to_string())?;
+    Ok(plain.to_vec())
+}
+
+#[cfg(target_os = "windows")]
+mod win_dpapi {
+    use super::SESSION_ENC_AAD;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{
+        CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+
+    pub fn protect(plaintext: &[u8]) -> Result<Vec<u8>, String> {
+        let mut input = plaintext.to_vec();
+        let mut entropy = SESSION_ENC_AAD.to_vec();
+        let in_blob = CRYPT_INTEGER_BLOB {
+            cbData: u32::try_from(input.len())
+                .map_err(|_| "Dữ liệu phiên quá lớn để mã hóa DPAPI.".to_string())?,
+            pbData: input.as_mut_ptr(),
+        };
+        let entropy_blob = CRYPT_INTEGER_BLOB {
+            cbData: entropy.len() as u32,
+            pbData: entropy.as_mut_ptr(),
+        };
+        let mut out_blob = CRYPT_INTEGER_BLOB {
+            cbData: 0,
+            pbData: std::ptr::null_mut(),
+        };
+
+        let ok = unsafe {
+            CryptProtectData(
+                &in_blob,
+                std::ptr::null(),
+                &entropy_blob,
+                std::ptr::null(),
+                std::ptr::null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+        if ok == 0 || out_blob.pbData.is_null() {
+            return Err("Mã hóa Windows DPAPI thất bại.".to_string());
+        }
+        let result = unsafe {
+            let slice = std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize);
+            let copied = slice.to_vec();
+            LocalFree(out_blob.pbData.cast());
+            copied
+        };
+        Ok(result)
+    }
+
+    pub fn unprotect(ciphertext: &[u8]) -> Result<Vec<u8>, String> {
+        let mut input = ciphertext.to_vec();
+        let mut entropy = SESSION_ENC_AAD.to_vec();
+        let in_blob = CRYPT_INTEGER_BLOB {
+            cbData: u32::try_from(input.len())
+                .map_err(|_| "Dữ liệu mã hóa DPAPI không hợp lệ.".to_string())?,
+            pbData: input.as_mut_ptr(),
+        };
+        let entropy_blob = CRYPT_INTEGER_BLOB {
+            cbData: entropy.len() as u32,
+            pbData: entropy.as_mut_ptr(),
+        };
+        let mut out_blob = CRYPT_INTEGER_BLOB {
+            cbData: 0,
+            pbData: std::ptr::null_mut(),
+        };
+
+        let ok = unsafe {
+            CryptUnprotectData(
+                &in_blob,
+                std::ptr::null_mut(),
+                &entropy_blob,
+                std::ptr::null(),
+                std::ptr::null(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out_blob,
+            )
+        };
+        if ok == 0 || out_blob.pbData.is_null() {
+            return Err("Giải mã Windows DPAPI thất bại.".to_string());
+        }
+        let result = unsafe {
+            let slice = std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize);
+            let copied = slice.to_vec();
+            LocalFree(out_blob.pbData.cast());
+            copied
+        };
+        Ok(result)
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux_keyring {
+    use super::BASE64;
+    use base64::Engine;
+    use ring::rand::{SecureRandom, SystemRandom};
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    const SERVICE: &str = "com.keepframe.desktop";
+    const ACCOUNT: &str = "session-master-key";
+
+    fn decode_key_b64(raw: &str) -> Option<[u8; 32]> {
+        let decoded = BASE64.decode(raw.trim()).ok()?;
+        decoded.try_into().ok()
+    }
+
+    pub fn lookup_key() -> Option<[u8; 32]> {
+        if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
+            return None;
+        }
+        let out = Command::new("secret-tool")
+            .args(["lookup", "service", SERVICE, "account", ACCOUNT])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        decode_key_b64(&String::from_utf8_lossy(&out.stdout))
+    }
+
+    pub fn lookup_or_create_key() -> Option<[u8; 32]> {
+        if let Some(existing) = lookup_key() {
+            return Some(existing);
+        }
+        if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
+            return None;
+        }
+        let rng = SystemRandom::new();
+        let mut key = [0u8; 32];
+        rng.fill(&mut key).ok()?;
+        let encoded = BASE64.encode(key);
+
+        let mut child = Command::new("secret-tool")
+            .args([
+                "store",
+                "--label=Keepframe Session Master Key",
+                "service",
+                SERVICE,
+                "account",
+                ACCOUNT,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+
+        if let Some(mut stdin) = child.stdin.take() {
+            // Pass key strictly via stdin so it never appears in process argv (`ps aux`).
+            stdin.write_all(encoded.as_bytes()).ok()?;
+        }
+        let status = child.wait().ok()?;
+        if status.success() {
+            Some(key)
+        } else {
+            None
+        }
+    }
+}
+
+fn protect_session_json(plaintext_json: &str) -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let ciphertext = win_dpapi::protect(plaintext_json.as_bytes())?;
+        let env = EncryptedSessionEnvelope {
+            format: SESSION_ENC_FORMAT.to_string(),
+            backend: "windows-dpapi".to_string(),
+            nonce: None,
+            ciphertext: BASE64.encode(ciphertext),
+        };
+        serde_json::to_string_pretty(&env)
+            .map_err(|e| format!("Failed serializing encrypted session: {e}"))
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(key) = linux_keyring::lookup_or_create_key() {
+            let (nonce, ciphertext) = encrypt_aes256_gcm(&key, plaintext_json.as_bytes())?;
+            let env = EncryptedSessionEnvelope {
+                format: SESSION_ENC_FORMAT.to_string(),
+                backend: "linux-keyring-aes256gcm".to_string(),
+                nonce: Some(BASE64.encode(nonce)),
+                ciphertext: BASE64.encode(ciphertext),
+            };
+            return serde_json::to_string_pretty(&env)
+                .map_err(|e| format!("Failed serializing encrypted session: {e}"));
+        }
+        // Fallback when no desktop Secret Service keyring is available (protected by 0600 mode).
+        Ok(plaintext_json.to_string())
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        Ok(plaintext_json.to_string())
+    }
+}
+
+/// Returns `(plaintext_json, needs_migration_to_encrypted)`.
+fn unprotect_session_json(raw_stored: &str) -> Result<(String, bool), String> {
+    if let Ok(env) = serde_json::from_str::<EncryptedSessionEnvelope>(raw_stored) {
+        if env.format == SESSION_ENC_FORMAT {
+            let ct = BASE64
+                .decode(env.ciphertext.trim())
+                .map_err(|e| format!("Failed decoding encrypted session payload: {e}"))?;
+            match env.backend.as_str() {
+                "windows-dpapi" => {
+                    #[cfg(target_os = "windows")]
+                    {
+                        let plain = win_dpapi::unprotect(&ct)?;
+                        let text = String::from_utf8(plain)
+                            .map_err(|e| format!("Invalid UTF-8 in decrypted session: {e}"))?;
+                        return Ok((text, false));
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    {
+                        return Err(
+                            "Phiên đăng nhập được mã hóa bằng Windows DPAPI trên hệ điều hành khác."
+                                .to_string(),
+                        );
+                    }
+                }
+                "linux-keyring-aes256gcm" => {
+                    #[cfg(target_os = "linux")]
+                    {
+                        let key = linux_keyring::lookup_key().ok_or_else(|| {
+                            "Không tìm thấy khóa giải mã phiên trong Linux Keyring.".to_string()
+                        })?;
+                        let nonce_b64 = env
+                            .nonce
+                            .as_deref()
+                            .ok_or_else(|| "Thiếu nonce giải mã phiên.".to_string())?;
+                        let nonce = BASE64
+                            .decode(nonce_b64.trim())
+                            .map_err(|e| format!("Nonce phiên không hợp lệ: {e}"))?;
+                        let plain = decrypt_aes256_gcm(&key, &nonce, &ct)?;
+                        let text = String::from_utf8(plain)
+                            .map_err(|e| format!("Invalid UTF-8 in decrypted session: {e}"))?;
+                        return Ok((text, false));
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        return Err(
+                            "Phiên đăng nhập được mã hóa bằng Linux Keyring trên hệ điều hành khác."
+                                .to_string(),
+                        );
+                    }
+                }
+                other => {
+                    return Err(format!("Unsupported session encryption backend: {other}"));
+                }
+            }
+        }
+    }
+
+    // Legacy plaintext session.json -> return transparently and auto-migrate on save.
+    Ok((raw_stored.to_string(), true))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,6 +428,9 @@ fn app_logged_out_marker(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app_dir(app)?.join("logged-out.flag"))
 }
 
+/// Dev-only helper for reading `.env` / `.keepframe-session.json` from the local workspace.
+/// Disabled in release builds to prevent untrusted working-directory search path injection (CWE-426).
+#[cfg(debug_assertions)]
 fn workspace_candidate(filename: &str) -> Option<PathBuf> {
     let cwd = std::env::current_dir().ok()?;
     let candidates = [
@@ -456,7 +821,12 @@ fn parse_v2_v3_signers(block: &[u8], out: &mut ScanResult) {
     }
 }
 
-fn scan_zip_archive<R: Read + Seek>(reader: &mut R, depth: u8, out: &mut ScanResult) -> Result<(), String> {
+fn scan_zip_archive<R: Read + Seek>(
+    reader: &mut R,
+    depth: u8,
+    budget: &mut ScanBudget,
+    out: &mut ScanResult,
+) -> Result<(), String> {
     if depth > 2 {
         return Ok(());
     }
@@ -519,9 +889,8 @@ fn scan_zip_archive<R: Read + Seek>(reader: &mut R, depth: u8, out: &mut ScanRes
 
     for cert_name in cert_entries {
         if let Ok(mut entry) = archive.by_name(&cert_name) {
-            if entry.size() <= 512 * 1024 {
-                let mut buf = Vec::with_capacity(entry.size() as usize);
-                if entry.read_to_end(&mut buf).is_ok() {
+            if entry.size() <= MAX_ZIP_CERT_BYTES as u64 {
+                if let Some(buf) = read_bounded_bytes(&mut entry, MAX_ZIP_CERT_BYTES, budget)? {
                     extract_x509_sha1s_from_pkcs7(&buf, out);
                 }
             }
@@ -530,11 +899,10 @@ fn scan_zip_archive<R: Read + Seek>(reader: &mut R, depth: u8, out: &mut ScanRes
 
     for entry_name in priority_entries.iter().chain(dex_entries.iter()) {
         if let Ok(mut entry) = archive.by_name(entry_name) {
-            if entry.size() > 40 * 1024 * 1024 {
+            if entry.size() > MAX_ZIP_ENTRY_BYTES as u64 {
                 continue;
             }
-            let mut buf = Vec::with_capacity(entry.size() as usize);
-            if entry.read_to_end(&mut buf).is_ok() {
+            if let Some(buf) = read_bounded_bytes(&mut entry, MAX_ZIP_ENTRY_BYTES, budget)? {
                 collect_firebase_keys_in_bytes(&buf, out);
             }
         }
@@ -542,13 +910,14 @@ fn scan_zip_archive<R: Read + Seek>(reader: &mut R, depth: u8, out: &mut ScanRes
 
     for apk_name in nested_apks {
         if let Ok(mut entry) = archive.by_name(&apk_name) {
-            if entry.size() > 140 * 1024 * 1024 {
+            if entry.size() > MAX_ZIP_NESTED_APK_BYTES as u64 {
                 continue;
             }
-            let mut nested_bytes = Vec::with_capacity(entry.size() as usize);
-            if entry.read_to_end(&mut nested_bytes).is_ok() {
+            if let Some(nested_bytes) =
+                read_bounded_bytes(&mut entry, MAX_ZIP_NESTED_APK_BYTES, budget)?
+            {
                 let mut cursor = Cursor::new(nested_bytes);
-                let _ = scan_zip_archive(&mut cursor, depth + 1, out);
+                let _ = scan_zip_archive(&mut cursor, depth + 1, budget, out);
             }
         }
     }
@@ -656,19 +1025,54 @@ async fn verify_key_candidate(
     }
 }
 
+fn write_protected_session_file(path: &Path, plaintext_json: &str) -> Result<(), String> {
+    let stored = protect_session_json(plaintext_json)?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, &stored).map_err(|e| format!("Failed writing temp session: {e}"))?;
+    restrict_sensitive_file_permissions(&tmp);
+    std::fs::rename(&tmp, path).map_err(|e| format!("Failed saving session: {e}"))?;
+    restrict_sensitive_file_permissions(path);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn load_session_json(app: AppHandle) -> Result<Option<String>, String> {
     let path = app_session_path(&app)?;
     if path.exists() {
         let raw = std::fs::read_to_string(&path)
             .map_err(|e| format!("Failed reading session file: {e}"))?;
-        return Ok(Some(raw));
+        let (plaintext, needs_migration) = match unprotect_session_json(&raw) {
+            Ok(pair) => pair,
+            Err(_) => {
+                // If an encrypted session cannot be decrypted (e.g. copied from another machine),
+                // force a clean re-login instead of crashing startup.
+                return Ok(None);
+            }
+        };
+        if needs_migration {
+            restrict_sensitive_file_permissions(&path);
+            if let Ok(protected) = protect_session_json(&plaintext) {
+                if protected != raw {
+                    let tmp = path.with_extension("json.tmp");
+                    if std::fs::write(&tmp, &protected).is_ok() {
+                        restrict_sensitive_file_permissions(&tmp);
+                        if std::fs::rename(&tmp, &path).is_ok() {
+                            restrict_sensitive_file_permissions(&path);
+                        } else {
+                            let _ = std::fs::remove_file(&tmp);
+                        }
+                    }
+                }
+            }
+        }
+        return Ok(Some(plaintext));
     }
 
     if app_logged_out_marker(&app)?.exists() {
         return Ok(None);
     }
 
+    #[cfg(debug_assertions)]
     if let Some(cli_session) = workspace_candidate(".keepframe-session.json") {
         let raw = std::fs::read_to_string(&cli_session)
             .map_err(|e| format!("Failed reading workspace session file: {e}"))?;
@@ -685,11 +1089,7 @@ pub fn save_session_json(app: AppHandle, json: String) -> Result<(), String> {
         let _ = std::fs::remove_file(&marker);
     }
     let path = app_session_path(&app)?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, &json).map_err(|e| format!("Failed writing temp session: {e}"))?;
-    restrict_sensitive_file_permissions(&tmp);
-    std::fs::rename(&tmp, &path).map_err(|e| format!("Failed saving session: {e}"))?;
-    restrict_sensitive_file_permissions(&path);
+    write_protected_session_file(&path, &json)?;
     Ok(())
 }
 
@@ -748,6 +1148,7 @@ pub fn get_firebase_key_config(app: AppHandle) -> Result<Option<FirebaseKeyConfi
         }
     }
 
+    #[cfg(debug_assertions)]
     if let Some(env_path) = workspace_candidate(".env") {
         if let Ok(content) = std::fs::read_to_string(env_path) {
             for line in content.lines() {
@@ -787,42 +1188,71 @@ pub async fn save_firebase_api_key(
     Ok(verified)
 }
 
-/// Locally scans an official Locket package (`.apk`, `.xapk`, `.apkm`, `.ipa`) or config file
-/// (`GoogleService-Info.plist`, `google-services.json`), collects ALL `AIza...` candidates and
-/// signing cert SHA-1 fingerprints, live-verifies each candidate against Locket's Firebase Auth
-/// (`locket-4252a`), and persists only a verified working configuration.
+fn scan_local_package_file(path: &Path) -> Result<ScanResult, String> {
+    let meta = std::fs::metadata(path)
+        .map_err(|e| format!("Không thể kiểm tra file đã chọn: {e}"))?;
+    if !meta.is_file() {
+        return Err("Đường dẫn đã chọn không phải tệp hợp lệ.".to_string());
+    }
+
+    let mut out = ScanResult::default();
+    let lower = path.to_string_lossy().to_ascii_lowercase();
+    let is_plain_config = lower.ends_with(".plist")
+        || lower.ends_with(".json")
+        || lower.ends_with(".env")
+        || lower.ends_with(".txt");
+
+    if is_plain_config {
+        // Check metadata length BEFORE allocating RAM to prevent OOM on large plain files.
+        if meta.len() > MAX_PLAIN_CONFIG_BYTES {
+            return Err("File cấu hình vượt quá dung lượng cho phép (20 MB).".to_string());
+        }
+        let bytes = std::fs::read(path)
+            .map_err(|e| format!("Không thể đọc file cấu hình đã chọn: {e}"))?;
+        collect_firebase_keys_in_bytes(&bytes, &mut out);
+        return Ok(out);
+    }
+
+    let mut file = File::open(path).map_err(|e| format!("Không thể mở file đã chọn: {e}"))?;
+    let mut budget = ScanBudget::new(MAX_ZIP_TOTAL_SCAN_BYTES);
+    scan_zip_archive(&mut file, 0, &mut budget, &mut out)?;
+    Ok(out)
+}
+
+/// Opens the native OS Open File Dialog inside Rust (eliminating arbitrary local file reads
+/// via IPC), scans the user-chosen Locket package (`.apk`, `.xapk`, `.apkm`, `.ipa`) or config
+/// file (`GoogleService-Info.plist`, `google-services.json`), live-verifies candidates against
+/// Locket's Firebase Auth (`locket-4252a`), and persists only a verified working configuration.
 #[tauri::command]
-pub async fn extract_firebase_key_from_apk(
+pub async fn pick_and_extract_firebase_key(
     app: AppHandle,
     http: State<'_, HttpState>,
-    apk_path: String,
-) -> Result<FirebaseKeyConfig, String> {
-    let path_clone = apk_path.clone();
-    let scan = tokio::task::spawn_blocking(move || -> Result<ScanResult, String> {
-        let mut out = ScanResult::default();
-        let lower = path_clone.to_ascii_lowercase();
-        let is_plain_config = lower.ends_with(".plist")
-            || lower.ends_with(".json")
-            || lower.ends_with(".env")
-            || lower.ends_with(".txt");
+) -> Result<Option<FirebaseKeyConfig>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Chọn gói cài đặt Locket (.apk, .xapk, .ipa) hoặc GoogleService-Info.plist")
+        .add_filter(
+            "Gói cài đặt & cấu hình Locket",
+            &["apk", "xapk", "apkm", "ipa", "plist", "json"],
+        )
+        .pick_file(move |picked| {
+            let _ = tx.send(picked);
+        });
 
-        if is_plain_config {
-            let bytes = std::fs::read(&path_clone)
-                .map_err(|e| format!("Không thể đọc file cấu hình đã chọn: {e}"))?;
-            if bytes.len() > 20 * 1024 * 1024 {
-                return Err("File cấu hình vượt quá dung lượng cho phép (20 MB).".to_string());
-            }
-            collect_firebase_keys_in_bytes(&bytes, &mut out);
-            return Ok(out);
-        }
+    let Some(picked_file) = rx
+        .await
+        .map_err(|_| "Hộp thoại chọn gói cài đặt đã bị hủy.".to_string())?
+    else {
+        return Ok(None);
+    };
+    let path = picked_file
+        .into_path()
+        .map_err(|e| format!("Không thể truy cập đường dẫn file đã chọn: {e}"))?;
 
-        let mut file = File::open(&path_clone)
-            .map_err(|e| format!("Không thể mở file đã chọn: {e}"))?;
-        scan_zip_archive(&mut file, 0, &mut out)?;
-        Ok(out)
-    })
-    .await
-    .map_err(|e| format!("Lỗi tác vụ đọc file: {e}"))??;
+    let scan = tokio::task::spawn_blocking(move || scan_local_package_file(&path))
+        .await
+        .map_err(|e| format!("Lỗi tác vụ đọc file: {e}"))??;
 
     if scan.keys.is_empty() {
         return Err(
@@ -836,7 +1266,7 @@ pub async fn extract_firebase_key_from_apk(
                 verify_key_candidate(&http.client, &valid_key, &scan.cert_sha1s).await?
             {
                 persist_firebase_key_config(&app, &verified)?;
-                return Ok(verified);
+                return Ok(Some(verified));
             }
         }
     }
@@ -850,9 +1280,11 @@ pub async fn extract_firebase_key_from_apk(
 #[cfg(test)]
 mod tests {
     use super::{
-        collect_firebase_keys_in_bytes, extract_x509_sha1s_from_pkcs7, sha1_upper_hex,
-        validate_firebase_api_key, ScanResult,
+        collect_firebase_keys_in_bytes, decrypt_aes256_gcm, encrypt_aes256_gcm,
+        extract_x509_sha1s_from_pkcs7, protect_session_json, read_bounded_bytes, sha1_upper_hex,
+        unprotect_session_json, validate_firebase_api_key, ScanBudget, ScanResult,
     };
+    use std::io::Cursor;
 
     fn synthetic_test_key(suffix: &str) -> String {
         format!("{}{}{}", "AIza", "Sy_TestFixture_0123456789abcde", suffix)
@@ -937,5 +1369,64 @@ mod tests {
         let mut scan = ScanResult::default();
         extract_x509_sha1s_from_pkcs7(&pkcs7, &mut scan);
         assert_eq!(scan.cert_sha1s, vec![expected_sha1]);
+    }
+
+    #[test]
+    fn aes256_gcm_roundtrip_and_tamper_detection() {
+        let key = [0x42u8; 32];
+        let payload = br#"{"uid":"u1","idToken":"eyJ.secret","refreshToken":"rt_secret"}"#;
+        let (nonce, mut ct) = encrypt_aes256_gcm(&key, payload).expect("encrypt");
+        assert_ne!(ct.as_slice(), payload.as_slice());
+
+        let plain = decrypt_aes256_gcm(&key, &nonce, &ct).expect("decrypt");
+        assert_eq!(plain.as_slice(), payload.as_slice());
+
+        // Flipping a single ciphertext bit must fail GCM authentication tag check
+        ct[0] ^= 0x01;
+        assert!(decrypt_aes256_gcm(&key, &nonce, &ct).is_err());
+    }
+
+    #[test]
+    fn session_envelope_protects_and_unprotects_cleanly() {
+        let sample = r#"{"uid":"u_test","idToken":"tok_123","refreshToken":"ref_456"}"#;
+        let stored = protect_session_json(sample).expect("protect session");
+        #[cfg(target_os = "windows")]
+        {
+            assert!(stored.contains("keepframe-session-enc-v1"));
+            assert!(stored.contains("windows-dpapi"));
+            assert!(!stored.contains("ref_456"));
+        }
+        let (recovered, migrated) = unprotect_session_json(&stored).expect("unprotect session");
+        assert_eq!(recovered, sample);
+        #[cfg(target_os = "windows")]
+        assert!(!migrated);
+        let _ = migrated;
+
+        // Legacy plaintext sessions decode and signal auto-migration
+        let (legacy_plain, legacy_needs_migration) =
+            unprotect_session_json(sample).expect("legacy plaintext");
+        assert_eq!(legacy_plain, sample);
+        assert!(legacy_needs_migration);
+    }
+
+    #[test]
+    fn bounded_zip_reader_blocks_oversized_and_cumulative_exhaustion() {
+        let mut budget = ScanBudget::new(100);
+        let mut ok_stream = Cursor::new(vec![b'A'; 40]);
+        let chunk = read_bounded_bytes(&mut ok_stream, 50, &mut budget)
+            .expect("ok read")
+            .expect("within limit");
+        assert_eq!(chunk.len(), 40);
+        assert_eq!(budget.remaining_bytes, 60);
+
+        // Exceeds per-entry limit -> returns Ok(None) without allocating unbounded memory
+        let mut huge_entry = Cursor::new(vec![b'B'; 500]);
+        assert!(read_bounded_bytes(&mut huge_entry, 50, &mut budget)
+            .expect("skip oversized entry")
+            .is_none());
+
+        // Exceeds cumulative remaining budget (60 bytes) -> returns Err
+        let mut bomb = Cursor::new(vec![b'C'; 90]);
+        assert!(read_bounded_bytes(&mut bomb, 100, &mut budget).is_err());
     }
 }

@@ -11,6 +11,33 @@ const WORKSPACE_ROOT = path.resolve(THIS_DIR, "../..");
 const WORKSPACE_ENV_PATH = path.join(WORKSPACE_ROOT, ".env");
 const WORKSPACE_SESSION_PATH = path.join(WORKSPACE_ROOT, ".keepframe-session.json");
 
+const ALLOWED_DEV_HOSTS = new Set(["127.0.0.1:1420", "localhost:1420"]);
+const ALLOWED_DEV_PROXY_HOSTS = new Set([
+  "api.locketcamera.com",
+  "locket.cam",
+  "locket.camera",
+  "www.locketcamera.com",
+  "identitytoolkit.googleapis.com",
+  "www.googleapis.com",
+  "securetoken.googleapis.com",
+  "firestore.googleapis.com",
+  "firebasestorage.googleapis.com",
+  "storage.googleapis.com",
+]);
+const MAX_DEV_BODY_BYTES = 16 * 1024 * 1024;
+
+function isAllowedDevProxyUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== "443") return false;
+    return ALLOWED_DEV_PROXY_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 function devNativeBridgePlugin(): Plugin {
   const transport = new NodeHttpsTransport();
 
@@ -19,6 +46,21 @@ function devNativeBridgePlugin(): Plugin {
     apply: "serve",
     configureServer(server) {
       server.middlewares.use("/__keepframe_dev", async (req, res, next) => {
+        const hostHeader = String(req.headers.host ?? "").toLowerCase();
+        const originHeader = req.headers.origin ? String(req.headers.origin).toLowerCase() : "";
+        const devHeader = String(req.headers["x-keepframe-dev"] ?? "");
+        const originAllowed =
+          !originHeader ||
+          originHeader === "http://127.0.0.1:1420" ||
+          originHeader === "http://localhost:1420";
+
+        if (!ALLOWED_DEV_HOSTS.has(hostHeader) || !originAllowed || devHeader !== "1") {
+          res.statusCode = 403;
+          res.setHeader("Content-Type", "application/json; charset=utf-8");
+          res.end(JSON.stringify({ error: "Forbidden dev bridge request" }));
+          return;
+        }
+
         const subPath = (req.url ?? "").split("?")[0] ?? "";
         try {
           if (subPath === "/env" && req.method === "GET") {
@@ -54,7 +96,10 @@ function devNativeBridgePlugin(): Plugin {
             }
             if (req.method === "PUT") {
               const rawBody = await readBody(req);
-              await fs.writeFile(WORKSPACE_SESSION_PATH, rawBody.toString("utf8"), "utf8");
+              await fs.writeFile(WORKSPACE_SESSION_PATH, rawBody.toString("utf8"), {
+                encoding: "utf8",
+                mode: 0o600,
+              });
               res.statusCode = 200;
               res.end(JSON.stringify({ ok: true }));
               return;
@@ -77,6 +122,13 @@ function devNativeBridgePlugin(): Plugin {
               bodyBase64?: string;
               timeoutMs?: number;
             };
+
+            if (!isAllowedDevProxyUrl(payload.url)) {
+              res.statusCode = 403;
+              res.setHeader("Content-Type", "application/json; charset=utf-8");
+              res.end(JSON.stringify({ error: "Blocked dev proxy target URL" }));
+              return;
+            }
 
             const body =
               payload.bodyBase64 !== undefined
@@ -120,11 +172,29 @@ function devNativeBridgePlugin(): Plugin {
 function readBody(req: NodeJS.ReadableStream): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
+    let total = 0;
+    let aborted = false;
     req.on("data", (chunk: Buffer | string) => {
-      chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+      if (aborted) return;
+      const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+      total += buf.byteLength;
+      if (total > MAX_DEV_BODY_BYTES) {
+        aborted = true;
+        chunks.length = 0;
+        reject(new Error("Dev bridge request body exceeds 16 MB limit."));
+        return;
+      }
+      chunks.push(buf);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
+    req.on("end", () => {
+      if (!aborted) resolve(Buffer.concat(chunks));
+    });
+    req.on("error", (err) => {
+      if (!aborted) {
+        aborted = true;
+        reject(err);
+      }
+    });
   });
 }
 

@@ -5,7 +5,6 @@ import {
   getCaptionPresets,
   getCaptionSections,
 } from "@keepframe/core";
-import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import {
   Camera,
   Check,
@@ -22,7 +21,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OverlayPill } from "../components/OverlayPill.tsx";
 import { useLocket } from "../lib/client-context.tsx";
 import { convertImageBlobToSquareWebp, extractVideoThumbnailWebp } from "../lib/media-utils.ts";
-import { compressVideoWithSidecar, isTauriRuntime, subscribeAppEvent } from "../lib/runtime.ts";
+import {
+  isTauriRuntime,
+  pickAndCompressVideoWithSidecar,
+  subscribeAppEvent,
+} from "../lib/runtime.ts";
 
 type MediaDraft =
   | { kind: "image"; previewUrl: string; webpBytes: Uint8Array }
@@ -314,15 +317,10 @@ export function StudioView({ onPosted }: { onPosted: () => void }) {
       fileInputRef.current?.click();
       return;
     }
-    const selected = await openFileDialog({
-      multiple: false,
-      filters: [{ name: "Video", extensions: ["mp4", "mov", "mkv", "webm", "avi"] }],
-    });
-    if (!selected || Array.isArray(selected)) return;
 
     try {
-      setCompressState({ percent: 1, label: "Đang khởi chạy FFmpeg..." });
-      const result = await compressVideoWithSidecar(selected, videoPriority);
+      const result = await pickAndCompressVideoWithSidecar(videoPriority);
+      if (!result) return;
       const previewUrl = URL.createObjectURL(
         new Blob([new Uint8Array(result.videoBytes)], { type: "video/mp4" }),
       );

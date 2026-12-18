@@ -22,7 +22,7 @@ import {
   getOfflineCacheStats,
 } from "../lib/cache-db.ts";
 import { type WidgetPinMode, useLocket } from "../lib/client-context.tsx";
-import { convertImageBlobToSquareWebp } from "../lib/media-utils.ts";
+import { convertImageBlobToSquareWebp, sanitizeTrustedMediaUrl } from "../lib/media-utils.ts";
 import {
   type PlatformInfo,
   getAutostartEnabled,
@@ -73,6 +73,7 @@ export function SettingsView() {
   const isLinux = platform.os === "linux";
   const isLinuxWayland = isLinux && platform.displayServer === "wayland";
   const osLabel = isLinux ? "Ubuntu / Linux" : platform.os === "macos" ? "macOS" : "Windows";
+  const safeAvatar = sanitizeTrustedMediaUrl(profile?.profilePictureUrl);
 
   useEffect(() => {
     setFirstName(profile?.firstName ?? "");
@@ -213,10 +214,11 @@ export function SettingsView() {
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
             <div className="relative">
-              {profile?.profilePictureUrl ? (
+              {safeAvatar ? (
                 <img
-                  src={profile.profilePictureUrl}
-                  alt={profile.displayName}
+                  src={safeAvatar}
+                  alt={profile?.displayName ?? "Tài khoản Locket"}
+                  referrerPolicy="no-referrer"
                   className="h-14 w-14 rounded-full border border-[var(--border-strong)] object-cover"
                 />
               ) : (

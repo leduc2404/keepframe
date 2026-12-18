@@ -23,7 +23,12 @@ import {
 import { type FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OverlayPill } from "../components/OverlayPill.tsx";
 import { type FeedLayoutMode, useLocket } from "../lib/client-context.tsx";
-import { formatDateTimeFull, formatRelativeTimeVi, toValidDate } from "../lib/media-utils.ts";
+import {
+  formatDateTimeFull,
+  formatRelativeTimeVi,
+  sanitizeTrustedMediaUrl,
+  toValidDate,
+} from "../lib/media-utils.ts";
 import { saveMediaToDisk } from "../lib/runtime.ts";
 
 interface FeedViewProps {
@@ -65,6 +70,7 @@ const MomentGridCard = memo(function MomentGridCard({
 }: MomentGridCardProps) {
   const cardCaption = getDisplayCaption(m);
   const relative = formatRelativeTimeVi(m.createdAt);
+  const safeThumbUrl = sanitizeTrustedMediaUrl(m.thumbnailUrl);
 
   return (
     <button
@@ -76,12 +82,13 @@ const MomentGridCard = memo(function MomentGridCard({
           : "border-[var(--border-hairline)] hover:-translate-y-0.5 hover:border-[var(--border-strong)]"
       }`}
     >
-      {m.thumbnailUrl ? (
+      {safeThumbUrl ? (
         <img
-          src={m.thumbnailUrl}
+          src={safeThumbUrl}
           alt={cardCaption || "Locket thumbnail"}
           loading="lazy"
           decoding="async"
+          referrerPolicy="no-referrer"
           className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
         />
       ) : null}
@@ -133,17 +140,21 @@ function MomentMediaFrame({
   positionLabel,
   showAmbientBackdrop = false,
 }: MomentMediaFrameProps) {
-  const backdropUrl = moment.thumbnailUrl ?? moment.imageUrl;
+  const safeVideoUrl = sanitizeTrustedMediaUrl(moment.videoUrl);
+  const safeThumbUrl = sanitizeTrustedMediaUrl(moment.thumbnailUrl);
+  const safeImageUrl = sanitizeTrustedMediaUrl(moment.imageUrl ?? moment.thumbnailUrl);
+  const safeAuthorAvatar = sanitizeTrustedMediaUrl(moment.author?.profilePictureUrl);
+  const backdropUrl = safeThumbUrl ?? safeImageUrl;
 
   const frame = (
     <div
       className={`relative z-10 mx-auto aspect-square w-full ${maxWidthClass} overflow-hidden rounded-[var(--radius-frame)] bg-black ring-1 ring-white/15 shadow-[0_20px_50px_rgba(0,0,0,0.65)]`}
     >
-      {moment.videoUrl ? (
+      {safeVideoUrl ? (
         <video
           key={moment.momentUid}
-          src={moment.videoUrl}
-          poster={moment.thumbnailUrl ?? undefined}
+          src={safeVideoUrl}
+          poster={safeThumbUrl ?? undefined}
           autoPlay
           loop
           muted={muted}
@@ -151,14 +162,15 @@ function MomentMediaFrame({
           onDoubleClick={onOpenLightbox}
           className="h-full w-full object-cover"
         />
-      ) : (moment.imageUrl ?? moment.thumbnailUrl) ? (
+      ) : safeImageUrl ? (
         <img
-          src={moment.imageUrl ?? moment.thumbnailUrl ?? ""}
+          src={safeImageUrl}
           alt={getDisplayCaption(moment) || "Locket moment"}
           onDoubleClick={onOpenLightbox}
           className="h-full w-full object-cover"
           loading="lazy"
           decoding="async"
+          referrerPolicy="no-referrer"
         />
       ) : (
         <div className="flex h-full w-full items-center justify-center text-xs text-[var(--text-muted)]">
@@ -169,13 +181,14 @@ function MomentMediaFrame({
       {/* Top author & control bar */}
       <div className="absolute inset-x-3 top-3 flex items-center justify-between gap-2">
         <div className="inline-flex min-w-0 items-center gap-2 rounded-full border border-white/15 bg-black/65 px-2.5 py-1 backdrop-blur-md">
-          {moment.author?.profilePictureUrl ? (
+          {safeAuthorAvatar ? (
             <img
-              src={moment.author.profilePictureUrl}
-              alt={moment.author.displayName}
+              src={safeAuthorAvatar}
+              alt={moment.author?.displayName ?? moment.userUid}
               className="h-5 w-5 shrink-0 rounded-full object-cover"
               loading="lazy"
               decoding="async"
+              referrerPolicy="no-referrer"
             />
           ) : null}
           <span className="truncate text-xs font-semibold text-white">
@@ -193,7 +206,7 @@ function MomentMediaFrame({
             </span>
           ) : null}
 
-          {moment.videoUrl ? (
+          {safeVideoUrl ? (
             <button
               type="button"
               onClick={onToggleMute}
@@ -259,6 +272,7 @@ function MomentMediaFrame({
           className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-30 blur-3xl saturate-150"
           loading="lazy"
           decoding="async"
+          referrerPolicy="no-referrer"
         />
       ) : null}
       <div
@@ -324,6 +338,7 @@ function MomentDetailPanel({
   compact = false,
 }: MomentDetailPanelProps) {
   const authorName = moment.author?.displayName ?? moment.userUid;
+  const safeAuthorAvatar = sanitizeTrustedMediaUrl(moment.author?.profilePictureUrl);
   const displayCaption = getDisplayCaption(moment);
   const canSubmitReply = Boolean(replyText.trim()) && !sendingReply;
 
@@ -333,13 +348,14 @@ function MomentDetailPanel({
       <div className="space-y-3 border-b border-[var(--border-hairline)] pb-3.5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            {moment.author?.profilePictureUrl ? (
+            {safeAuthorAvatar ? (
               <img
-                src={moment.author.profilePictureUrl}
+                src={safeAuthorAvatar}
                 alt={authorName}
                 className="h-11 w-11 shrink-0 rounded-full border border-[var(--border-strong)] object-cover shadow-sm"
                 loading="lazy"
                 decoding="async"
+                referrerPolicy="no-referrer"
               />
             ) : (
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--border-amber)] bg-[var(--accent-amber-soft)] text-sm font-bold text-[var(--accent-amber)]">
@@ -459,6 +475,7 @@ function MomentDetailPanel({
               ) : (
                 friends.map((f) => {
                   const name = f.profile?.displayName ?? f.uid.slice(0, 8);
+                  const safeFriendAvatar = sanitizeTrustedMediaUrl(f.profile?.profilePictureUrl);
                   return (
                     <button
                       key={f.uid}
@@ -466,13 +483,14 @@ function MomentDetailPanel({
                       onClick={() => onShareToFriend(f.uid, name)}
                       className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 font-medium text-[var(--text-primary)] transition hover:border-[var(--border-amber)] hover:text-[var(--accent-amber)]"
                     >
-                      {f.profile?.profilePictureUrl ? (
+                      {safeFriendAvatar ? (
                         <img
-                          src={f.profile.profilePictureUrl}
+                          src={safeFriendAvatar}
                           alt={name}
                           className="h-4 w-4 rounded-full object-cover"
                           loading="lazy"
                           decoding="async"
+                          referrerPolicy="no-referrer"
                         />
                       ) : null}
                       <span>{name}</span>
@@ -495,19 +513,21 @@ function MomentDetailPanel({
               <div className="flex flex-wrap gap-1.5">
                 {viewsPanel.reactions.map((r, i) => {
                   const fp = friendMap.get(r.userUid);
+                  const safeReactionAvatar = sanitizeTrustedMediaUrl(fp?.profilePictureUrl);
                   return (
                     <span
                       key={`${r.userUid}-${i}`}
                       className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1"
                     >
                       <span>{r.emoji}</span>
-                      {fp?.profilePictureUrl ? (
+                      {safeReactionAvatar ? (
                         <img
-                          src={fp.profilePictureUrl}
-                          alt={fp.displayName}
+                          src={safeReactionAvatar}
+                          alt={fp?.displayName ?? r.userUid.slice(0, 8)}
                           className="h-4 w-4 rounded-full object-cover"
                           loading="lazy"
                           decoding="async"
+                          referrerPolicy="no-referrer"
                         />
                       ) : null}
                       <span className="font-medium text-[var(--text-primary)]">
@@ -526,19 +546,21 @@ function MomentDetailPanel({
                 {viewsPanel.viewers.map((v, i) => {
                   const fp = friendMap.get(v.userUid);
                   const name = fp?.displayName ?? v.userUid.slice(0, 8);
+                  const safeViewerAvatar = sanitizeTrustedMediaUrl(fp?.profilePictureUrl);
                   return (
                     <div
                       key={`${v.userUid}-${i}`}
                       className="flex items-center justify-between gap-2 text-xs"
                     >
                       <div className="flex min-w-0 items-center gap-2">
-                        {fp?.profilePictureUrl ? (
+                        {safeViewerAvatar ? (
                           <img
-                            src={fp.profilePictureUrl}
+                            src={safeViewerAvatar}
                             alt={name}
                             className="h-5 w-5 shrink-0 rounded-full object-cover"
                             loading="lazy"
                             decoding="async"
+                            referrerPolicy="no-referrer"
                           />
                         ) : (
                           <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--bg-elevated)] text-xs font-bold text-[var(--accent-amber)]">
@@ -888,11 +910,19 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
 
   async function handleSaveMedia() {
     if (!activeMoment) return;
-    const url = activeMoment.videoUrl ?? activeMoment.imageUrl ?? activeMoment.thumbnailUrl;
-    if (!url) return;
+    const rawUrl = activeMoment.videoUrl ?? activeMoment.imageUrl ?? activeMoment.thumbnailUrl;
+    const url = sanitizeTrustedMediaUrl(rawUrl);
+    if (!url) {
+      showToast("Nguồn media không hợp lệ hoặc ngoài danh sách tin cậy.");
+      return;
+    }
     const ext = activeMoment.videoUrl ? "mp4" : "webp";
-    const ok = await saveMediaToDisk(url, `locket_${activeMoment.momentUid}.${ext}`);
-    if (ok) showToast("Đã lưu media về máy!");
+    try {
+      const ok = await saveMediaToDisk(url, `locket_${activeMoment.momentUid}.${ext}`);
+      if (ok) showToast("Đã lưu media về máy!");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Lưu media thất bại");
+    }
   }
 
   async function handleDeleteMoment() {
@@ -968,35 +998,42 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
             Tất cả ({friends.length})
           </button>
 
-          {uid ? (
-            <button
-              type="button"
-              onClick={() => void handleFilterFriend(uid)}
-              className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
-                selectedFriendUid === uid
-                  ? "border-[var(--border-amber)] bg-[var(--accent-amber-soft)] text-[var(--accent-amber)]"
-                  : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              {profile?.profilePictureUrl ? (
-                <img
-                  src={profile.profilePictureUrl}
-                  alt={profile.displayName}
-                  className="h-5 w-5 rounded-full object-cover"
-                  loading="lazy"
-                  decoding="async"
-                />
-              ) : (
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--accent-amber-soft)] text-xs font-bold text-[var(--accent-amber)]">
-                  {(profile?.displayName ?? "T").slice(0, 1).toUpperCase()}
-                </span>
-              )}
-              <span>Của tôi</span>
-            </button>
-          ) : null}
+          {uid
+            ? (() => {
+                const safeSelfAvatar = sanitizeTrustedMediaUrl(profile?.profilePictureUrl);
+                return (
+                  <button
+                    type="button"
+                    onClick={() => void handleFilterFriend(uid)}
+                    className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+                      selectedFriendUid === uid
+                        ? "border-[var(--border-amber)] bg-[var(--accent-amber-soft)] text-[var(--accent-amber)]"
+                        : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {safeSelfAvatar ? (
+                      <img
+                        src={safeSelfAvatar}
+                        alt={profile?.displayName ?? "Của tôi"}
+                        className="h-5 w-5 rounded-full object-cover"
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--accent-amber-soft)] text-xs font-bold text-[var(--accent-amber)]">
+                        {(profile?.displayName ?? "T").slice(0, 1).toUpperCase()}
+                      </span>
+                    )}
+                    <span>Của tôi</span>
+                  </button>
+                );
+              })()
+            : null}
 
           {friends.map((f) => {
             const active = selectedFriendUid === f.uid;
+            const safeFriendAvatar = sanitizeTrustedMediaUrl(f.profile?.profilePictureUrl);
             return (
               <button
                 key={f.uid}
@@ -1008,13 +1045,14 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
                     : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                {f.profile?.profilePictureUrl ? (
+                {safeFriendAvatar ? (
                   <img
-                    src={f.profile.profilePictureUrl}
-                    alt={f.profile.displayName}
+                    src={safeFriendAvatar}
+                    alt={f.profile?.displayName ?? f.uid.slice(0, 6)}
                     className="h-5 w-5 rounded-full object-cover"
                     loading="lazy"
                     decoding="async"
+                    referrerPolicy="no-referrer"
                   />
                 ) : (
                   <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--bg-elevated)] text-xs font-bold">
