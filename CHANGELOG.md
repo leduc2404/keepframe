@@ -2,6 +2,40 @@
 
 All notable changes to **Keepframe** will be documented in this file.
 
+## [2.0.0] - 2026-12-19
+
+### Added
+- **In-App Verified Auto-Updater (`updater.rs` + `UpdateModal.tsx`):** Checks GitHub Releases over a strict HTTPS allowlist, validates `SHA256SUMS.txt` before applying (`NSIS` / `MSI` on Windows, atomic `AppImage` replacement on Linux, guided `apt` command for `.deb`), and exposes a safe cache-folder opener.
+- **Multi-Account Encrypted Vault & Real-Time Supervisor:** Seamless switching across multiple saved Locket accounts (`AccountSwitcher.tsx`, `storage.rs`), persistent native WebSocket supervisor with auto-reconnect/token refresh (`ws.rs`), and rich native desktop notifications (`notifications.rs` — Windows Toast XML & Linux `notify-rust` via pure-Rust `zbus`).
+- **Desktop Widget 2.0 (`WidgetView.tsx` + `widget-helpers.ts`):** `S / M / L` size presets, `Obsidian` / `Polaroid` / `Ambient` frames, searchable VIP friend pinning with automatic history fetching, Zen auto-hide mode, auto-slideshow, and inline quick reply.
+- **Smart Cache 2.0 (3-Layer Local-First):** Content-addressed Rust `kfmedia://` disk LRU image cache (`media_cache.rs`, 200 MB default, 50–1024 MB configurable) with SSRF allowlist & magic-byte validation, Dexie v2 tables for chat threads & weekly Rollcall, and predictive adjacent-frame prefetching (`SmartMediaImage.tsx`).
+- **Obsidian Darkroom Redesign:** Borderless Story-avatar friend rail with edge fades & centered scroll arrows, date-grouped contact sheet, Leica Lightbox 2.0 + Filmstrip scrubber, interactive 1:1 Studio pan/zoom crop, `Ctrl+K` Command Palette & `?` Shortcuts modal, offline QR invite cards (`uqr`), and a 2-column Settings Control Center.
+- **Seasonal `Noel Ấm Áp` Theme (`NoelDecorations.tsx`):** Evergreen pine dark palette, organic procedural non-repeating snowdrifts (seeded Fritsch–Carlson monotone cubic Bézier measured via `ResizeObserver`), aspect-ratio-safe `1:1` crystalline corner frost, velvet-shaded curved Santa hat, two-layer parallax micro-snowfall, Snowglobe Widget accents, and 3 one-click holiday caption gradients in Studio.
+- **FFmpeg Status Probe (`check_ffmpeg_status`):** Silently adapts Studio UI when FFmpeg is installed while keeping direct uploads simple for photos & videos `<= 6 MB`.
+
+### Fixed
+- Suppressed raw hex color tokens (`#6F7968`) leaking into moment captions and deduplicated review overlay star ratings (`parseReviewOverlay`).
+- Fixed Studio caption preset switching so replacing one preset with another updates both gradient color and text cleanly.
+- Removed `.slice(0, 14)` cap in Widget VIP pinning so all friends remain searchable and selectable.
+- Fixed rounded pill focus outline on Widget inline reply, hid intrusive right scrollbars globally, and removed duplicate desktop `Bảng tin` topbar heading.
+- Updated `README.md` / `README.vi.md` download links from `v1.0.0` to `v2.0.0`.
+
+## [1.1.0] - 2026-12-18
+
+### Added
+- **Ubuntu 22.04 / 24.04+ (x64) Desktop Support:** Linux GTK/AppIndicator tray, XDG autostart entry, native libwebp fallback, session-type detection (X11/XWayland vs GNOME Wayland), and dual-OS GitHub Actions release pipeline publishing `.deb`, `.AppImage`, `.exe`, `.msi`, and `SHA256SUMS.txt`.
+
+### Security
+- **P0-1:** Enforced strict HTTPS & WSS allowlists, redirect validation, `Host` header stripping, and payload caps in Rust HTTP/WS bridges.
+- **P0-2:** Enabled strict production CSP and Vite-HMR-safe `devCsp` in `tauri.conf.json`.
+- **P0-3:** Replaced arbitrary-path IPC commands with Rust-dialog-bound pickers and removed frontend dialog capability.
+- **P0-4:** Encrypted `session.json` at rest using Windows DPAPI and Linux Secret Service + AES-256-GCM with seamless legacy migration.
+- **P1-1:** Sanitized untrusted overlay CSS colors and remote media URLs with `referrerPolicy="no-referrer"` across views.
+- **P1-2:** Gated CWD `.env`/`.keepframe-session.json` fallback to debug builds only (`CWE-426`).
+- **P1-3:** Validated Firestore IDs/paths and callable endpoints against traversal & query injection.
+- **P1-4:** Migrated Dexie cache to `keepframe_cache_v2` with composite `[ownerUid+*]` keys and instant peer purge on remove/block.
+- **P2:** Added bounded ZIP reader (250 MB scan budget) and hardened Vite dev bridge.
+
 ## [1.0.0] - 2026-12-16
 
 ### Added
