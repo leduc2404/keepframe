@@ -200,16 +200,48 @@ fn parse_progress_seconds(line: &str) -> Option<f64> {
     None
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FfmpegStatus {
+    pub available: bool,
+    pub path: String,
+    pub supports_hevc: bool,
+}
+
 async fn has_hevc_encoder(ffmpeg_bin: &str) -> bool {
-    let out = Command::new(ffmpeg_bin)
-        .arg("-encoders")
+    let mut cmd = Command::new(ffmpeg_bin);
+    cmd.arg("-encoders")
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .await;
-    match out {
+        .stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x08000000);
+    match cmd.output().await {
         Ok(o) => String::from_utf8_lossy(&o.stdout).contains("libx265"),
         Err(_) => false,
+    }
+}
+
+/// Checks whether FFmpeg is installed and reachable on this machine so Studio can adapt cleanly.
+#[tauri::command]
+pub async fn check_ffmpeg_status() -> FfmpegStatus {
+    let bin = resolve_ffmpeg_bin();
+    let mut cmd = Command::new(&bin);
+    cmd.arg("-version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x08000000);
+
+    let available = matches!(cmd.status().await, Ok(st) if st.success());
+    let supports_hevc = if available {
+        has_hevc_encoder(&bin).await
+    } else {
+        false
+    };
+    FfmpegStatus {
+        available,
+        path: bin,
+        supports_hevc,
     }
 }
 

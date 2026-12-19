@@ -68,9 +68,14 @@ export {
   type MomentItem,
   type MomentOverlay,
   type MomentSource,
+  type ParsedReviewOverlay,
   extractOverlayCaption,
+  isRawHexColorText,
   normalizeMoment,
   normalizeOverlay,
+  parseReviewOverlay,
+  sanitizeCaptionText,
+  stripLeadingReviewRating,
   stripLeadingSfSymbol,
 } from "./models/moment.ts";
 export {

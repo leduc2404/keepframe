@@ -52,6 +52,21 @@ export interface FeedFetchOptions {
 }
 
 const SF_SYMBOL_PREFIX_RE = /^[a-z0-9_]+(?:\.[a-z0-9_]+)+\s+/i;
+const RAW_HEX_COLOR_TEXT_RE =
+  /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})(?:[\s,;]+#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8}))*$/i;
+const LEADING_REVIEW_TOKEN_RE =
+  /^(?:[★☆⭐]+\s*(?:[0-5](?:\.\d+)?(?:\s*\/\s*5)?)?|[0-5](?:\.\d+)?\s*(?:\/\s*5)?\s*[★☆⭐]+)(?:\s+|$)/u;
+const EXTRACT_REVIEW_RATING_RE =
+  /^(?:[★☆⭐]+\s*([0-5](?:\.\d+)?)|([0-5](?:\.\d+)?)\s*[★☆⭐]+|(★+))/u;
+
+/**
+ * Returns `true` when a string consists solely of raw CSS hex color code(s) such as `"#6F7968"`
+ * leaked from Locket color/frame overlay metadata rather than a user-written caption.
+ */
+export function isRawHexColorText(text: string | null | undefined): boolean {
+  if (!text) return false;
+  return RAW_HEX_COLOR_TEXT_RE.test(text.trim());
+}
 
 /**
  * Removes raw Apple SF Symbol identifiers prepended to iOS `alt_text` captions
@@ -61,13 +76,122 @@ export function stripLeadingSfSymbol(text: string): string {
   return text.replace(SF_SYMBOL_PREFIX_RE, "").trim();
 }
 
+/**
+ * Cleans an overlay/moment caption string by stripping SF Symbol prefixes and suppressing
+ * bare hex color codes like `"#6F7968"`.
+ */
+export function sanitizeCaptionText(text: string | null | undefined): string {
+  if (!text) return "";
+  const cleaned = stripLeadingSfSymbol(text.trim());
+  if (!cleaned || isRawHexColorText(cleaned)) {
+    return "";
+  }
+  return cleaned;
+}
+
+/**
+ * Strips leading Locket review rating prefixes such as `"★5"`, `"★ 4.5"`, or `"★★★★★"`
+ * so custom star rendering never duplicates stars or numbers.
+ */
+export function stripLeadingReviewRating(text: string | null | undefined): string {
+  if (!text) return "";
+  let cur = sanitizeCaptionText(text);
+  // Repeatedly strip in case both stars and numeric rating appear consecutively
+  for (let i = 0; i < 3; i += 1) {
+    const next = cur.replace(LEADING_REVIEW_TOKEN_RE, "").trim();
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
+
+export interface ParsedReviewOverlay {
+  rating: number;
+  comment: string;
+}
+
+/**
+ * Parses a Locket `caption:review` overlay into a normalized integer star rating (1..5)
+ * and a deduplicated comment string with leading `"★5"` tokens removed.
+ */
+export function parseReviewOverlay(
+  overlay: MomentOverlay | undefined,
+  fallbackCaption?: string,
+): ParsedReviewOverlay | null {
+  if (!overlay) return null;
+  const rawData =
+    typeof overlay.raw?.data === "object" && overlay.raw.data !== null
+      ? (overlay.raw.data as Record<string, unknown>)
+      : {};
+  const isReview = overlay.overlayId === "caption:review" || rawData.type === "review";
+  if (!isReview) return null;
+
+  const payload =
+    typeof rawData.payload === "object" && rawData.payload !== null
+      ? (rawData.payload as Record<string, unknown>)
+      : {};
+
+  let ratingNum: number | null = null;
+  if (typeof payload.rating === "number" && Number.isFinite(payload.rating) && payload.rating > 0) {
+    ratingNum = payload.rating;
+  } else if (typeof payload.rating === "string") {
+    const parsed = Number.parseFloat(payload.rating);
+    if (Number.isFinite(parsed) && parsed > 0) ratingNum = parsed;
+  }
+
+  const rawTextCandidates = [
+    typeof payload.comment === "string" ? payload.comment : "",
+    typeof rawData.text === "string" ? rawData.text : "",
+    overlay.text ?? "",
+    overlay.altText ?? "",
+    fallbackCaption ?? "",
+  ];
+
+  if (ratingNum === null) {
+    for (const cand of rawTextCandidates) {
+      const m = cand.trim().match(EXTRACT_REVIEW_RATING_RE);
+      if (m) {
+        const numeric = m[1] ?? m[2];
+        if (numeric) {
+          const parsed = Number.parseFloat(numeric);
+          if (Number.isFinite(parsed) && parsed > 0) {
+            ratingNum = parsed;
+            break;
+          }
+        } else if (m[3]) {
+          ratingNum = m[3].length;
+          break;
+        }
+      }
+    }
+  }
+
+  if (ratingNum === null || ratingNum <= 0) return null;
+  const rating = Math.min(5, Math.max(1, Math.round(ratingNum)));
+
+  let comment = "";
+  for (const cand of rawTextCandidates) {
+    const cleaned = stripLeadingReviewRating(cand);
+    if (cleaned.length > 0) {
+      comment = cleaned;
+      break;
+    }
+  }
+
+  return { rating, comment };
+}
+
 export function extractOverlayCaption(overlays: MomentOverlay[]): string {
   for (const ov of overlays) {
-    if (ov.text && ov.text.trim().length > 0) return ov.text.trim();
-    if (ov.altText && ov.altText.trim().length > 0) {
-      const cleaned = stripLeadingSfSymbol(ov.altText.trim());
-      if (cleaned.length > 0) return cleaned;
+    const review = parseReviewOverlay(ov);
+    if (review) {
+      const stars = `${"★".repeat(review.rating)}${"☆".repeat(5 - review.rating)}`;
+      return review.comment ? `${stars} ${review.comment}` : stars;
     }
+    const textClean = sanitizeCaptionText(ov.text);
+    if (textClean.length > 0) return textClean;
+    const altClean = sanitizeCaptionText(ov.altText);
+    if (altClean.length > 0) return altClean;
   }
   return "";
 }
@@ -106,8 +230,15 @@ export function normalizeMoment(
   const overlaysRaw = Array.isArray(rawInput.overlays) ? rawInput.overlays : [];
   const overlays = overlaysRaw.map(normalizeOverlay);
 
-  const rawCaption = readNonEmptyString(rawInput.caption) ?? "";
-  const caption = rawCaption || extractOverlayCaption(overlays);
+  const rawCaption = sanitizeCaptionText(readNonEmptyString(rawInput.caption));
+  const reviewOverlay = overlays.find((ov) => parseReviewOverlay(ov, rawCaption) !== null);
+  const parsedReview = reviewOverlay ? parseReviewOverlay(reviewOverlay, rawCaption) : null;
+  const caption = parsedReview
+    ? (() => {
+        const stars = `${"★".repeat(parsedReview.rating)}${"☆".repeat(5 - parsedReview.rating)}`;
+        return parsedReview.comment ? `${stars} ${parsedReview.comment}` : stars;
+      })()
+    : rawCaption || extractOverlayCaption(overlays);
 
   const createdAt = parseLocketTimestamp(rawInput.date);
   const createdAtIso = createdAt ? createdAt.toISOString() : null;

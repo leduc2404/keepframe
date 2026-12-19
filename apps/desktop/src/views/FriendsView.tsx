@@ -6,6 +6,7 @@ import {
   EyeOff,
   Link2,
   MessageCircle,
+  Pin,
   Search,
   Sparkles,
   UserMinus,
@@ -14,8 +15,16 @@ import {
   X,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  NoelCardSnowDrift,
+  NoelCornerFrost,
+  NoelSnowflakeMark,
+} from "../components/NoelDecorations.tsx";
+import { QrCodeSvg } from "../components/QrCodeSvg.tsx";
+import { SmartMediaImage } from "../components/SmartMediaImage.tsx";
+import { useToast } from "../components/ToastProvider.tsx";
 import { useLocket } from "../lib/client-context.tsx";
-import { sanitizeTrustedMediaUrl } from "../lib/media-utils.ts";
+import { formatRelativeTimeVi, sanitizeTrustedMediaUrl, toValidDate } from "../lib/media-utils.ts";
 
 interface FriendsViewProps {
   onOpenFeedForFriend: (uid: string) => void;
@@ -25,9 +34,23 @@ interface FriendsViewProps {
 type FriendsSubTab = "friends" | "requests" | "discover" | "blocked";
 
 export function FriendsView({ onOpenFeedForFriend, onOpenChatWithFriend }: FriendsViewProps) {
-  const { client, profile, friends, friendRequests, refreshFriends, purgePeerDataLocally } =
-    useLocket();
+  const {
+    client,
+    uid: activeUid,
+    profile,
+    friends,
+    moments,
+    friendRequests,
+    settings,
+    setWidgetPinnedFriend,
+    refreshFeed,
+    refreshFriends,
+    purgePeerDataLocally,
+  } = useLocket();
+  const toast = useToast();
+  const isNoel = settings.appTheme === "noel";
   const [subTab, setSubTab] = useState<FriendsSubTab>("friends");
+  const [sortMode, setSortMode] = useState<"recent" | "name">("recent");
   const [query, setQuery] = useState("");
   const [lookupUsername, setLookupUsername] = useState("");
   const [searchingUser, setSearchingUser] = useState(false);
@@ -39,8 +62,29 @@ export function FriendsView({ onOpenFeedForFriend, onOpenChatWithFriend }: Frien
   const [inviteToken, setInviteToken] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [busyUid, setBusyUid] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<string | null>(null);
   const [blockedUsers, setBlockedUsers] = useState<FriendRecord[]>([]);
+
+  const pinnedWidgetFriendUid = activeUid
+    ? (settings.widgetPinnedFriendByAccount[activeUid] ?? null)
+    : null;
+
+  // Map each friend UID to their latest cached moment (zero extra API calls)
+  const latestMomentByFriend = useMemo(() => {
+    const map = new Map<string, { thumb: string | null; ts: number; date: Date | null }>();
+    for (const m of moments) {
+      const d = toValidDate(m.createdAt);
+      const ts = d?.getTime() ?? 0;
+      const existing = map.get(m.userUid);
+      if (!existing || ts > existing.ts) {
+        map.set(m.userUid, {
+          thumb: sanitizeTrustedMediaUrl(m.thumbnailUrl ?? m.imageUrl),
+          ts,
+          date: d,
+        });
+      }
+    }
+    return map;
+  }, [moments]);
 
   const incomingCount = friendRequests.incoming.length;
   const requestsTotal = friendRequests.incoming.length + friendRequests.outgoing.length;
@@ -83,18 +127,29 @@ export function FriendsView({ onOpenFeedForFriend, onOpenChatWithFriend }: Frien
 
   const filteredFriends = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return friends;
-    return friends.filter((f) => {
-      const name = f.profile?.displayName.toLowerCase() ?? "";
-      const username = f.profile?.username?.toLowerCase() ?? "";
-      return name.includes(q) || username.includes(q) || f.uid.toLowerCase().includes(q);
+    const list = !q
+      ? [...friends]
+      : friends.filter((f) => {
+          const name = f.profile?.displayName.toLowerCase() ?? "";
+          const username = f.profile?.username?.toLowerCase() ?? "";
+          return name.includes(q) || username.includes(q) || f.uid.toLowerCase().includes(q);
+        });
+    list.sort((a, b) => {
+      if (sortMode === "recent") {
+        const tsA = latestMomentByFriend.get(a.uid)?.ts ?? 0;
+        const tsB = latestMomentByFriend.get(b.uid)?.ts ?? 0;
+        if (tsA !== tsB) return tsB - tsA;
+      }
+      const nameA = a.profile?.displayName ?? a.uid;
+      const nameB = b.profile?.displayName ?? b.uid;
+      return nameA.localeCompare(nameB, "vi");
     });
-  }, [friends, query]);
+    return list;
+  }, [friends, query, sortMode, latestMomentByFriend]);
 
   async function handleLookupUsername(e: FormEvent) {
     e.preventDefault();
     if (!client || !lookupUsername.trim()) return;
-    setFeedback(null);
     setFoundUser(null);
     setFoundStatus(null);
     setSearchingUser(true);
@@ -106,7 +161,7 @@ export function FriendsView({ onOpenFeedForFriend, onOpenChatWithFriend }: Frien
         setFoundStatus(st ?? found.friendshipStatus);
       }
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : String(err));
+      toast.error(err instanceof Error ? err.message : String(err));
     } finally {
       setSearchingUser(false);
     }
@@ -123,25 +178,36 @@ export function FriendsView({ onOpenFeedForFriend, onOpenChatWithFriend }: Frien
       }
     }
     if (!link) {
-      setFeedback("Không tìm thấy username hoặc invite token để tạo link mời.");
+      toast.error("Không tìm thấy username hoặc invite token để tạo link mời.");
       return;
     }
     await navigator.clipboard.writeText(link);
     setCopiedLink(true);
+    toast.success("Đã sao chép link mời kết bạn!");
     window.setTimeout(() => setCopiedLink(false), 2200);
   }
 
   async function runAction(uid: string, action: () => Promise<unknown>, okText: string) {
     setBusyUid(uid);
-    setFeedback(null);
     try {
       await action();
-      setFeedback(okText);
+      toast.success(okText);
       await Promise.all([refreshFriends(), loadBlocked()]);
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : String(err));
+      toast.error(err instanceof Error ? err.message : String(err));
     } finally {
       setBusyUid(null);
+    }
+  }
+
+  function handleTogglePinWidget(friendUid: string, friendName: string) {
+    const next = pinnedWidgetFriendUid === friendUid ? null : friendUid;
+    setWidgetPinnedFriend(next);
+    if (next) {
+      void refreshFeed(next);
+      toast.success(`Đã ghim ${friendName} lên Desktop Widget!`);
+    } else {
+      toast.info("Đã bỏ ghim VIP trên Desktop Widget.");
     }
   }
 
@@ -149,7 +215,7 @@ export function FriendsView({ onOpenFeedForFriend, onOpenChatWithFriend }: Frien
     ? `https://locket.cam/${profile.username}`
     : inviteToken
       ? `https://locket.camera/invites/${inviteToken}`
-      : "Tạo link mời kết bạn Locket";
+      : "";
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 p-4 md:p-6">
@@ -219,138 +285,223 @@ export function FriendsView({ onOpenFeedForFriend, onOpenChatWithFriend }: Frien
         </button>
       </div>
 
-      {feedback ? (
-        <div className="rounded-xl border border-[var(--border-amber)] bg-[var(--accent-amber-soft)] px-3.5 py-2.5 text-xs font-medium text-[var(--accent-amber)]">
-          {feedback}
-        </div>
-      ) : null}
-
       {/* TAB 1: Friends List */}
       {subTab === "friends" ? (
         <div className="space-y-4">
-          <div className="flex items-center gap-2 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3">
-            <Search className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={`Tìm trong ${friends.length} bạn bè...`}
-              className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-            />
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div
+              className={`flex min-w-[220px] flex-1 items-center gap-2 rounded-2xl border bg-[var(--bg-surface)] px-4 py-2.5 ${
+                isNoel
+                  ? "border-[rgba(224,240,255,0.2)] shadow-[inset_0_1px_0_rgba(240,248,255,0.1)]"
+                  : "border-[var(--border-hairline)]"
+              }`}
+            >
+              <Search className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={`Tìm trong ${friends.length} bạn bè...`}
+                className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+              />
+            </div>
+
+            <div className="inline-flex items-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setSortMode("recent")}
+                className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                  sortMode === "recent"
+                    ? "bg-[var(--accent-amber-soft)] text-[var(--accent-amber)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Mới đăng
+              </button>
+              <button
+                type="button"
+                onClick={() => setSortMode("name")}
+                className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                  sortMode === "name"
+                    ? "bg-[var(--accent-amber-soft)] text-[var(--accent-amber)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Tên A–Z
+              </button>
+            </div>
           </div>
 
           <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredFriends.map((f) => (
-              <div
-                key={f.uid}
-                className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4"
-              >
-                <div className="flex items-center gap-3">
-                  {sanitizeTrustedMediaUrl(f.profile?.profilePictureUrl) ? (
-                    <img
-                      src={sanitizeTrustedMediaUrl(f.profile?.profilePictureUrl) ?? ""}
-                      alt={f.profile?.displayName ?? f.uid}
-                      referrerPolicy="no-referrer"
-                      className="h-11 w-11 rounded-full border border-[var(--border-hairline)] object-cover"
-                      loading="lazy"
-                      decoding="async"
+            {filteredFriends.map((f) => {
+              const latest = latestMomentByFriend.get(f.uid);
+              const isPinned = pinnedWidgetFriendUid === f.uid;
+              const friendName = f.profile?.displayName ?? f.uid;
+              return (
+                <div key={f.uid} className="relative">
+                  {isNoel && isPinned ? (
+                    <NoelCardSnowDrift
+                      insetClass="inset-x-4 w-[calc(100%-32px)]"
+                      maxHeight={4.6}
+                      opacity={0.9}
                     />
-                  ) : (
-                    <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--accent-amber-soft)] text-sm font-bold text-[var(--accent-amber)]">
-                      {(f.profile?.displayName ?? "?").slice(0, 1).toUpperCase()}
+                  ) : null}
+                  <div
+                    className={`kf-surface relative flex h-full flex-col justify-between gap-3 overflow-hidden rounded-2xl border p-4 transition ${
+                      isPinned
+                        ? "border-[var(--border-amber)] bg-[var(--bg-panel)]"
+                        : "border-[var(--border-hairline)] bg-[var(--bg-panel)] hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    {isNoel && isPinned ? <NoelCornerFrost /> : null}
+                    <div className="relative z-10 flex items-center gap-3">
+                      {sanitizeTrustedMediaUrl(f.profile?.profilePictureUrl) ? (
+                        <img
+                          src={sanitizeTrustedMediaUrl(f.profile?.profilePictureUrl) ?? ""}
+                          alt={friendName}
+                          referrerPolicy="no-referrer"
+                          className="h-11 w-11 shrink-0 rounded-full border border-[var(--border-hairline)] object-cover"
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      ) : (
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--accent-amber-soft)] text-sm font-bold text-[var(--accent-amber)]">
+                          {friendName.slice(0, 1).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate font-display text-sm font-bold">
+                            {friendName}
+                          </span>
+                          {isPinned ? (
+                            <span className="shrink-0 rounded-full bg-[var(--accent-amber-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--accent-amber)]">
+                              VIP
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="truncate text-xs text-[var(--text-muted)]">
+                          {f.profile?.username ? `@${f.profile.username}` : f.uid.slice(0, 10)}
+                          {latest?.date ? ` · ${formatRelativeTimeVi(latest.date)}` : ""}
+                        </div>
+                      </div>
+
+                      {latest?.thumb ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenFeedForFriend(f.uid)}
+                          title="Xem khoảnh khắc gần nhất"
+                          className="h-11 w-11 shrink-0 overflow-hidden rounded-xl border border-[var(--border-strong)] transition hover:scale-105 hover:border-[var(--accent-amber)]"
+                        >
+                          <SmartMediaImage
+                            src={latest.thumb}
+                            alt=""
+                            className="h-full w-full object-cover"
+                          />
+                        </button>
+                      ) : null}
                     </div>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-display text-sm font-bold">
-                      {f.profile?.displayName ?? f.uid}
-                    </div>
-                    <div className="truncate text-xs text-[var(--text-muted)]">
-                      {f.profile?.username ? `@${f.profile.username}` : f.uid.slice(0, 10)}
+
+                    <div className="relative z-10 flex items-center justify-between gap-1.5 border-t border-[var(--border-hairline)] pt-3">
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onOpenFeedForFriend(f.uid)}
+                          className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium transition hover:border-[var(--border-amber)]"
+                        >
+                          Xem Feed
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onOpenChatWithFriend(f.uid)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-amber-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-amber)] transition hover:bg-[var(--accent-amber)] hover:text-[var(--accent-ink)]"
+                        >
+                          <MessageCircle className="h-3 w-3" />
+                          <span>Nhắn tin</span>
+                        </button>
+                      </div>
+
+                      <div className="flex gap-1">
+                        <button
+                          type="button"
+                          title={
+                            isPinned
+                              ? "Bỏ ghim VIP trên Desktop Widget"
+                              : "Ghim VIP lên Desktop Widget"
+                          }
+                          aria-label={isPinned ? "Bỏ ghim Widget" : "Ghim lên Widget"}
+                          onClick={() => handleTogglePinWidget(f.uid, friendName)}
+                          className={`rounded-lg p-1.5 transition ${
+                            isPinned
+                              ? "bg-[var(--accent-amber-soft)] text-[var(--accent-amber)]"
+                              : "text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--accent-amber)]"
+                          }`}
+                        >
+                          <Pin className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Ẩn / Hiện khỏi bảng tin"
+                          aria-label="Ẩn hoặc hiện bạn bè"
+                          disabled={busyUid === f.uid || !client}
+                          onClick={() =>
+                            client &&
+                            void runAction(
+                              f.uid,
+                              () => client.friends.toggleFriendHidden(f.uid),
+                              "Đã đổi trạng thái ẩn/hiện bạn bè.",
+                            )
+                          }
+                          className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                        >
+                          <EyeOff className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Xóa bạn"
+                          aria-label="Xóa bạn"
+                          disabled={busyUid === f.uid || !client}
+                          onClick={() =>
+                            client &&
+                            void runAction(
+                              f.uid,
+                              async () => {
+                                await client.friends.removeFriend(f.uid);
+                                await purgePeerDataLocally(f.uid);
+                              },
+                              "Đã hủy kết bạn và dọn dữ liệu bộ đệm.",
+                            )
+                          }
+                          className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--danger)]"
+                        >
+                          <UserMinus className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Chặn"
+                          aria-label="Chặn người dùng"
+                          disabled={busyUid === f.uid || !client}
+                          onClick={() =>
+                            client &&
+                            void runAction(
+                              f.uid,
+                              async () => {
+                                await client.friends.blockUser(f.uid);
+                                await purgePeerDataLocally(f.uid);
+                              },
+                              "Đã chặn người dùng và xóa khỏi bộ đệm.",
+                            )
+                          }
+                          className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--danger)]"
+                        >
+                          <Ban className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
-
-                <div className="flex items-center justify-between gap-1.5 border-t border-[var(--border-hairline)] pt-3">
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => onOpenFeedForFriend(f.uid)}
-                      className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium hover:border-[var(--border-amber)]"
-                    >
-                      Xem Feed
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onOpenChatWithFriend(f.uid)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-amber-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-amber)]"
-                    >
-                      <MessageCircle className="h-3 w-3" />
-                      <span>Nhắn tin</span>
-                    </button>
-                  </div>
-
-                  <div className="flex gap-1">
-                    <button
-                      type="button"
-                      title="Ẩn / Hiện khỏi bảng tin"
-                      aria-label="Ẩn hoặc hiện bạn bè"
-                      disabled={busyUid === f.uid || !client}
-                      onClick={() =>
-                        client &&
-                        void runAction(
-                          f.uid,
-                          () => client.friends.toggleFriendHidden(f.uid),
-                          "Đã đổi trạng thái ẩn/hiện bạn bè.",
-                        )
-                      }
-                      className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
-                    >
-                      <EyeOff className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      title="Xóa bạn"
-                      aria-label="Xóa bạn"
-                      disabled={busyUid === f.uid || !client}
-                      onClick={() =>
-                        client &&
-                        void runAction(
-                          f.uid,
-                          async () => {
-                            await client.friends.removeFriend(f.uid);
-                            await purgePeerDataLocally(f.uid);
-                          },
-                          "Đã hủy kết bạn và dọn dữ liệu bộ đệm.",
-                        )
-                      }
-                      className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--danger)]"
-                    >
-                      <UserMinus className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      title="Chặn"
-                      aria-label="Chặn người dùng"
-                      disabled={busyUid === f.uid || !client}
-                      onClick={() =>
-                        client &&
-                        void runAction(
-                          f.uid,
-                          async () => {
-                            await client.friends.blockUser(f.uid);
-                            await purgePeerDataLocally(f.uid);
-                          },
-                          "Đã chặn người dùng và xóa khỏi bộ đệm.",
-                        )
-                      }
-                      className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--danger)]"
-                    >
-                      <Ban className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </section>
         </div>
       ) : null}
@@ -542,7 +693,7 @@ export function FriendsView({ onOpenFeedForFriend, onOpenChatWithFriend }: Frien
                         onClick={() => {
                           const url = `https://locket.cam/${foundUser.username}`;
                           void navigator.clipboard.writeText(url);
-                          setFeedback(`Đã sao chép link hồ sơ ${url}`);
+                          toast.success(`Đã sao chép link hồ sơ ${url}`);
                         }}
                         className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--border-amber)]"
                       >
@@ -571,29 +722,48 @@ export function FriendsView({ onOpenFeedForFriend, onOpenChatWithFriend }: Frien
               ) : null}
             </section>
 
-            {/* Personal Invite Link */}
-            <section className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
-              <div>
-                <h2 className="font-display text-sm font-bold">Link mời kết bạn cá nhân</h2>
-                <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  Gửi link này cho bạn bè để họ thêm bạn nhanh trên Locket.
-                </p>
-              </div>
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2.5">
-                <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--text-secondary)]">
-                  <Link2 className="h-4 w-4 shrink-0 text-[var(--accent-amber)]" />
-                  <span className="truncate font-mono-code">{personalInviteUrl}</span>
+            {/* Personal Invite Link + Offline Scannable QR Card */}
+            <div className="relative">
+              {isNoel ? (
+                <NoelCardSnowDrift insetClass="inset-x-5 w-[calc(100%-40px)]" opacity={0.9} />
+              ) : null}
+              <section className="kf-surface relative flex h-full flex-col justify-between gap-4 overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-panel)] p-4">
+                {isNoel ? <NoelCornerFrost /> : null}
+                <div className="relative z-10 flex items-start justify-between gap-4">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="inline-flex items-center gap-1.5 font-display text-sm font-bold">
+                      {isNoel ? (
+                        <NoelSnowflakeMark className="h-3.5 w-3.5 text-[#cfe4fc]/75" />
+                      ) : null}
+                      <span>Mã QR &amp; Link mời kết bạn cá nhân</span>
+                    </h2>
+                    <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                      Đưa mã QR cho bạn bè quét bằng camera điện thoại hoặc sao chép link gửi trực
+                      tiếp để thêm bạn trên Locket.
+                    </p>
+                  </div>
+                  {personalInviteUrl ? (
+                    <QrCodeSvg value={personalInviteUrl} size={92} className="shrink-0" />
+                  ) : null}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyInviteLink()}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--accent-amber)] px-3 py-1.5 text-xs font-bold text-[var(--accent-ink)]"
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                  <span>{copiedLink ? "Đã chép!" : "Sao chép"}</span>
-                </button>
-              </div>
-            </section>
+                <div className="relative z-10 flex items-center justify-between gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-input)] px-3 py-2.5">
+                  <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--text-secondary)]">
+                    <Link2 className="h-4 w-4 shrink-0 text-[var(--accent-amber)]" />
+                    <span className="truncate font-mono-code">
+                      {personalInviteUrl || "Tạo link mời kết bạn Locket"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyInviteLink()}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--accent-amber)] px-3 py-1.5 text-xs font-bold text-[var(--accent-ink)] transition hover:bg-[var(--accent-amber-hover)]"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>{copiedLink ? "Đã chép!" : "Sao chép"}</span>
+                  </button>
+                </div>
+              </section>
+            </div>
           </div>
 
           {/* Friend Recommendations */}

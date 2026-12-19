@@ -18,6 +18,14 @@ import {
   Trash2,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  NoelCardSnowDrift,
+  NoelCornerFrost,
+  NoelSnowflakeMark,
+} from "../components/NoelDecorations.tsx";
+import { SmartMediaImage } from "../components/SmartMediaImage.tsx";
+import { useToast } from "../components/ToastProvider.tsx";
+import { loadCachedRollcall, saveCachedRollcall } from "../lib/cache-db.ts";
 import { useLocket } from "../lib/client-context.tsx";
 import { formatRelativeTimeVi, sanitizeTrustedMediaUrl } from "../lib/media-utils.ts";
 
@@ -29,10 +37,20 @@ function formatShortDate(d: Date): string {
 }
 
 export function RollcallView() {
-  const { client, uid } = useLocket();
+  const { client, uid, settings } = useLocket();
+  const isNoel = settings.appTheme === "noel";
+  const globalToast = useToast();
   const currentIso = useMemo(() => getIsoWeekInfo(), []);
   const earliestIso = useMemo(
     () => shiftIsoWeek(currentIso.isoYear, currentIso.isoWeek, -MAX_PAST_WEEKS),
+    [currentIso],
+  );
+  const recentWeekPills = useMemo(
+    () =>
+      [0, -1, -2, -3, -4, -5].map((delta) => ({
+        delta,
+        info: shiftIsoWeek(currentIso.isoYear, currentIso.isoWeek, delta),
+      })),
     [currentIso],
   );
 
@@ -40,13 +58,11 @@ export function RollcallView() {
   const [posts, setPosts] = useState<RollcallPost[]>([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
   const [itemIndexByPost, setItemIndexByPost] = useState<Record<string, number>>({});
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
 
   const requestGenRef = useRef(0);
-  const toastTimerRef = useRef<number | null>(null);
 
   const isCurrentWeek = compareIsoWeeks(weekInfo, currentIso) === 0;
   const canGoPrev = compareIsoWeeks(weekInfo, earliestIso) > 0;
@@ -61,8 +77,24 @@ export function RollcallView() {
     async (forceRefresh = false) => {
       if (!client) return;
       const gen = ++requestGenRef.current;
-      setLoading(true);
       setErrorMsg(null);
+
+      // Instant 0ms hydration from Dexie Rollcall cache
+      let hadCache = false;
+      if (uid && !forceRefresh) {
+        const cached = await loadCachedRollcall(uid, weekInfo.isoYear, weekInfo.isoWeek).catch(
+          () => null,
+        );
+        if (gen !== requestGenRef.current) return;
+        if (cached) {
+          hadCache = true;
+          setPosts(cached);
+        }
+      }
+      if (!hadCache) {
+        setLoading(true);
+      }
+
       try {
         const res = await client.moments.getRollcallPosts({
           weekOfYear: weekInfo.isoWeek,
@@ -72,9 +104,12 @@ export function RollcallView() {
         });
         if (gen !== requestGenRef.current) return;
         setPosts(res.posts);
+        if (uid) {
+          void saveCachedRollcall(uid, weekInfo.isoYear, weekInfo.isoWeek, res.posts);
+        }
       } catch (err) {
         if (gen !== requestGenRef.current) return;
-        setPosts([]);
+        if (!hadCache) setPosts([]);
         setErrorMsg(
           err instanceof Error
             ? err.message
@@ -86,7 +121,7 @@ export function RollcallView() {
         }
       }
     },
-    [client, weekInfo.isoWeek, weekInfo.isoYear],
+    [client, uid, weekInfo.isoWeek, weekInfo.isoYear],
   );
 
   useEffect(() => {
@@ -100,21 +135,11 @@ export function RollcallView() {
     window.addEventListener("locket:manual-sync", onManualSync);
     return () => {
       window.removeEventListener("locket:manual-sync", onManualSync);
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-      }
     };
   }, [loadRollcall]);
 
   function showToast(msg: string) {
-    setToast(msg);
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    toastTimerRef.current = window.setTimeout(() => {
-      setToast(null);
-      toastTimerRef.current = null;
-    }, 2600);
+    globalToast.info(msg, 2600);
   }
 
   function shiftWeek(delta: number) {
@@ -205,87 +230,118 @@ export function RollcallView() {
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 p-4 md:p-6">
       {/* Header & Bounded Week Switcher */}
-      <header className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 shadow-sm">
-        <div className="flex items-center gap-3.5">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[var(--border-amber)] bg-[var(--accent-amber-soft)] text-[var(--accent-amber)]">
-            <Sparkles className="h-5 w-5" />
-          </div>
-          <div className="min-w-0">
+      <div className="relative">
+        {isNoel ? (
+          <NoelCardSnowDrift insetClass="inset-x-6 w-[calc(100%-48px)]" opacity={0.9} />
+        ) : null}
+        <header className="kf-surface relative space-y-3 overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-panel)] p-4">
+          {isNoel ? <NoelCornerFrost /> : null}
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[var(--border-amber)] bg-[var(--accent-amber-soft)] text-[var(--accent-amber)]">
+                <Sparkles className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="font-display text-base font-bold text-[var(--text-primary)]">
+                    Rollcall Hàng Tuần
+                  </h1>
+                  {isCurrentWeek ? (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-amber)] bg-[var(--accent-amber-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-amber)]">
+                      {isNoel ? <NoelSnowflakeMark className="h-2.5 w-2.5" /> : null}
+                      <span>Tuần hiện tại</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setWeekInfo(currentIso)}
+                      className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--text-primary)] transition hover:border-[var(--border-amber)] hover:text-[var(--accent-amber)]"
+                    >
+                      Về tuần hiện tại
+                    </button>
+                  )}
+                </div>
+                <p className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--text-secondary)] tabular-nums">
+                  <Calendar className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  <span>{weekRangeLabel}</span>
+                  <span className="text-[var(--text-muted)]">·</span>
+                  <span>{posts.length} bài đăng</span>
+                </p>
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="font-display text-base font-bold text-[var(--text-primary)]">
-                Rollcall Hàng Tuần
-              </h1>
-              {isCurrentWeek ? (
-                <span className="rounded-full border border-[var(--border-amber)] bg-[var(--accent-amber-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-amber)]">
-                  Tuần hiện tại
-                </span>
-              ) : (
+              <div className="inline-flex items-center rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-1">
                 <button
                   type="button"
-                  onClick={() => setWeekInfo(currentIso)}
-                  className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--text-primary)] transition hover:border-[var(--border-amber)] hover:text-[var(--accent-amber)]"
+                  onClick={() => shiftWeek(-1)}
+                  disabled={!canGoPrev || loading}
+                  aria-label="Tuần trước"
+                  title={
+                    canGoPrev
+                      ? "Xem tuần trước"
+                      : `Giới hạn xem tối đa ${MAX_PAST_WEEKS} tuần gần nhất`
+                  }
+                  className="rounded-lg p-1.5 text-[var(--text-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:text-[var(--text-muted)] disabled:opacity-45"
                 >
-                  Về tuần hiện tại
+                  <ChevronLeft className="h-4 w-4" />
                 </button>
-              )}
+                <span className="px-3 font-mono-code text-xs font-semibold text-[var(--text-primary)] tabular-nums">
+                  W{String(weekInfo.isoWeek).padStart(2, "0")} / {weekInfo.isoYear}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => shiftWeek(1)}
+                  disabled={!canGoNext || loading}
+                  aria-label="Tuần sau"
+                  title={canGoNext ? "Xem tuần sau" : "Đang ở tuần mới nhất"}
+                  className="rounded-lg p-1.5 text-[var(--text-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:text-[var(--text-muted)] disabled:opacity-45"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void loadRollcall(true)}
+                disabled={loading}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--border-amber)] hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:text-[var(--text-muted)]"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loading ? "animate-spin text-[var(--accent-amber)]" : ""}`}
+                />
+                <span>{loading ? "Đang tải..." : "Tải lại"}</span>
+              </button>
             </div>
-            <p className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--text-secondary)] tabular-nums">
-              <Calendar className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-              <span>{weekRangeLabel}</span>
-              <span className="text-[var(--text-muted)]">·</span>
-              <span>{posts.length} bài đăng</span>
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-1">
-            <button
-              type="button"
-              onClick={() => shiftWeek(-1)}
-              disabled={!canGoPrev || loading}
-              aria-label="Tuần trước"
-              title={
-                canGoPrev ? "Xem tuần trước" : `Giới hạn xem tối đa ${MAX_PAST_WEEKS} tuần gần nhất`
-              }
-              className="rounded-lg p-1.5 text-[var(--text-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:text-[var(--text-muted)] disabled:opacity-45"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <span className="px-3 font-mono-code text-xs font-semibold text-[var(--text-primary)] tabular-nums">
-              W{String(weekInfo.isoWeek).padStart(2, "0")} / {weekInfo.isoYear}
-            </span>
-            <button
-              type="button"
-              onClick={() => shiftWeek(1)}
-              disabled={!canGoNext || loading}
-              aria-label="Tuần sau"
-              title={canGoNext ? "Xem tuần sau" : "Đang ở tuần mới nhất"}
-              className="rounded-lg p-1.5 text-[var(--text-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:text-[var(--text-muted)] disabled:opacity-45"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void loadRollcall(true)}
-            disabled={loading}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--border-amber)] hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:text-[var(--text-muted)]"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${loading ? "animate-spin text-[var(--accent-amber)]" : ""}`}
-            />
-            <span>{loading ? "Đang tải..." : "Tải lại"}</span>
-          </button>
-        </div>
-      </header>
-
-      {toast ? (
-        <div className="rounded-xl border border-[var(--border-amber)] bg-[var(--accent-amber-soft)] px-4 py-2.5 text-xs font-medium text-[var(--accent-amber)]">
-          {toast}
-        </div>
-      ) : null}
+          {/* Interactive Week Timeline Scrubber */}
+          <div className="kf-no-scrollbar relative z-10 flex items-center gap-1.5 overflow-x-auto border-t border-[var(--border-hairline)] pt-3">
+            {recentWeekPills.map(({ delta, info }) => {
+              const selected =
+                info.isoYear === weekInfo.isoYear && info.isoWeek === weekInfo.isoWeek;
+              return (
+                <button
+                  key={`${info.isoYear}-${info.isoWeek}`}
+                  type="button"
+                  onClick={() => setWeekInfo(info)}
+                  className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-semibold transition tabular-nums ${
+                    selected
+                      ? "border-[var(--border-amber)] bg-[var(--accent-amber)] text-[var(--accent-ink)]"
+                      : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {delta === 0
+                    ? `Tuần này (W${String(info.isoWeek).padStart(2, "0")})`
+                    : delta === -1
+                      ? `Tuần trước (W${String(info.isoWeek).padStart(2, "0")})`
+                      : `W${String(info.isoWeek).padStart(2, "0")} · ${info.isoYear}`}
+                </button>
+              );
+            })}
+          </div>
+        </header>
+      </div>
 
       {errorMsg ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-500/35 bg-[var(--danger-soft)] p-4 text-xs text-[var(--danger)]">
@@ -313,14 +369,14 @@ export function RollcallView() {
               className="flex flex-col gap-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4"
             >
               <div className="flex items-center gap-2.5">
-                <div className="h-9 w-9 animate-pulse rounded-full bg-[var(--bg-elevated)]" />
+                <div className="kf-shimmer h-9 w-9 rounded-full" />
                 <div className="flex-1 space-y-1.5">
-                  <div className="h-3 w-28 animate-pulse rounded bg-[var(--bg-elevated)]" />
-                  <div className="h-2.5 w-16 animate-pulse rounded bg-[var(--bg-elevated)]" />
+                  <div className="kf-shimmer h-3 w-28 rounded" />
+                  <div className="kf-shimmer h-2.5 w-16 rounded" />
                 </div>
               </div>
-              <div className="aspect-square w-full animate-pulse rounded-2xl bg-[var(--bg-elevated)]" />
-              <div className="h-9 w-full animate-pulse rounded-xl bg-[var(--bg-elevated)]" />
+              <div className="kf-shimmer aspect-square w-full rounded-2xl" />
+              <div className="kf-shimmer h-9 w-full rounded-xl" />
             </div>
           ))}
         </div>
@@ -367,7 +423,7 @@ export function RollcallView() {
             return (
               <article
                 key={post.uid}
-                className="flex min-w-0 flex-col justify-between gap-3.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 shadow-sm transition hover:border-[var(--border-strong)]"
+                className="kf-surface flex min-w-0 flex-col justify-between gap-3.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-panel)] p-4 transition hover:border-[var(--border-strong)]"
               >
                 <div className="space-y-3">
                   {/* Author bar */}
@@ -420,13 +476,10 @@ export function RollcallView() {
                   {/* Photo carousel */}
                   <div className="relative aspect-square w-full overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-black">
                     {imageUrl ? (
-                      <img
+                      <SmartMediaImage
                         src={imageUrl}
                         alt={`Rollcall của ${authorName}`}
                         className="h-full w-full object-cover"
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
                       />
                     ) : (
                       <div className="flex h-full items-center justify-center text-xs text-[var(--text-muted)]">

@@ -1,6 +1,6 @@
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::windows;
 
@@ -8,10 +8,36 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let open_main = MenuItem::with_id(app, "open_main", "Mở Keepframe", true, None::<&str>)?;
     let toggle_widget =
         MenuItem::with_id(app, "toggle_widget", "Hiện / Ẩn Keepframe Widget", true, None::<&str>)?;
-    let sep = PredefinedMenuItem::separator(app)?;
+    let toggle_lock = MenuItem::with_id(
+        app,
+        "toggle_widget_lock",
+        "Khóa / Mở khóa vị trí Widget",
+        true,
+        None::<&str>,
+    )?;
+    let check_updates = MenuItem::with_id(
+        app,
+        "check_updates",
+        "Kiểm tra cập nhật...",
+        true,
+        None::<&str>,
+    )?;
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Thoát hoàn toàn", true, None::<&str>)?;
 
-    let menu = Menu::with_items(app, &[&open_main, &toggle_widget, &sep, &quit])?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &open_main,
+            &toggle_widget,
+            &toggle_lock,
+            &sep1,
+            &check_updates,
+            &sep2,
+            &quit,
+        ],
+    )?;
 
     let mut builder = TrayIconBuilder::with_id("keepframe-tray")
         .menu(&menu)
@@ -36,6 +62,19 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                         windows::apply_widget_mode_for_window(&win, &state.current_mode());
                     }
                 }
+            }
+            "toggle_widget_lock" => {
+                let state = app.state::<windows::WidgetState>();
+                let locked = state.toggle_locked();
+                let _ = app.emit("locket:widget-lock-toggled", locked);
+            }
+            "check_updates" => {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.show();
+                    let _ = win.unminimize();
+                    let _ = win.set_focus();
+                }
+                let _ = app.emit("app:check-updates", true);
             }
             "quit" => {
                 app.exit(0);
@@ -65,5 +104,17 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     }
 
     builder.build(app)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn update_tray_account_tooltip(app: AppHandle, label: Option<String>) -> Result<(), String> {
+    if let Some(tray) = app.tray_by_id("keepframe-tray") {
+        let tip = match label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(account) => format!("Keepframe — {account}"),
+            None => "Keepframe — Đang chạy nền".to_string(),
+        };
+        let _ = tray.set_tooltip(Some(tip));
+    }
     Ok(())
 }

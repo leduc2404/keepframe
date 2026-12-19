@@ -1,8 +1,13 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { AppErrorBoundary } from "./components/AppErrorBoundary.tsx";
-import { AppShell, type AppTab } from "./components/AppShell.tsx";
+import { AppShell, type AppTab, NAV_ITEMS } from "./components/AppShell.tsx";
+import { CommandPalette, ShortcutsModal } from "./components/CommandPalette.tsx";
+import { KeepframeLogo } from "./components/KeepframeLogo.tsx";
+import { ToastProvider } from "./components/ToastProvider.tsx";
+import { UpdateModal } from "./components/UpdateModal.tsx";
 import { LocketProvider, useLocket } from "./lib/client-context.tsx";
 import { isTauriRuntime, subscribeAppEvent, toggleDesktopWidget } from "./lib/runtime.ts";
+import { UpdaterProvider } from "./lib/updater-context.tsx";
 import { FeedView } from "./views/FeedView.tsx";
 import { LoginView } from "./views/LoginView.tsx";
 
@@ -23,10 +28,31 @@ const WidgetView = lazy(() =>
   import("./views/WidgetView.tsx").then((m) => ({ default: m.WidgetView })),
 );
 
+const FALLBACK_KEYS = ["fb-1", "fb-2", "fb-3", "fb-4", "fb-5", "fb-6"];
+
 function ViewFallback() {
   return (
-    <div className="flex h-full min-h-[240px] w-full items-center justify-center text-xs text-[var(--text-secondary)]">
-      Đang tải giao diện...
+    <div className="mx-auto grid w-full max-w-5xl grid-cols-2 gap-3 p-5 sm:grid-cols-3">
+      {FALLBACK_KEYS.map((key) => (
+        <div
+          key={key}
+          className="kf-shimmer aspect-square rounded-2xl border border-[var(--border-hairline)]"
+        />
+      ))}
+    </div>
+  );
+}
+
+function BootSplash() {
+  return (
+    <div className="flex h-screen w-full flex-col items-center justify-center gap-4 bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      <div className="kf-aperture-pulse relative flex h-16 w-16 items-center justify-center rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-panel)] shadow-2xl">
+        <KeepframeLogo className="h-11 w-11" />
+      </div>
+      <div className="text-center">
+        <div className="font-display text-base font-bold tracking-tight">Keepframe</div>
+        <div className="mt-0.5 text-xs text-[var(--text-muted)]">Đang mở kho lưu trữ cục bộ...</div>
+      </div>
     </div>
   );
 }
@@ -50,25 +76,107 @@ function useHashIsWidget(): boolean {
 
 function DesktopRouter() {
   const isWidget = useHashIsWidget();
-  const { authStatus, settings } = useLocket();
+  const { authStatus, settings, addAccountOpen, setAddAccountOpen } = useLocket();
   const [activeTab, setActiveTab] = useState<AppTab>("feed");
+  const [chatMounted, setChatMounted] = useState(false);
   const [feedFriendUid, setFeedFriendUid] = useState<string | null>(null);
   const [chatPeerUid, setChatPeerUid] = useState<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const widgetAutoOpenedRef = useRef(false);
+
+  // Mount ChatView lazily on first visit, then keep it warm across tab switches (0ms resume)
+  useEffect(() => {
+    if (activeTab === "chat" && !chatMounted) {
+      setChatMounted(true);
+    }
+  }, [activeTab, chatMounted]);
 
   useEffect(() => {
     if (isWidget) return;
+    let disposed = false;
     let unsub: (() => void) | undefined;
-    void subscribeAppEvent<{ tab: AppTab }>("locket:navigate-tab", (payload) => {
-      if (payload?.tab) {
-        if (payload.tab !== "feed") setFeedFriendUid(null);
-        setActiveTab(payload.tab);
-      }
-    }).then((fn) => {
-      unsub = fn;
+    void subscribeAppEvent<{ tab: AppTab; peerUid?: string | null }>(
+      "locket:navigate-tab",
+      (payload) => {
+        if (payload?.tab) {
+          if (payload.tab === "chat" && payload.peerUid) {
+            setChatPeerUid(payload.peerUid);
+            setChatMounted(true);
+          } else if (payload.tab === "feed" && payload.peerUid) {
+            setFeedFriendUid(payload.peerUid);
+          } else if (payload.tab !== "feed") {
+            setFeedFriendUid(null);
+          }
+          setActiveTab(payload.tab);
+        }
+      },
+    ).then((fn) => {
+      if (disposed) fn();
+      else unsub = fn;
     });
-    return () => unsub?.();
+
+    const onAccountSwitched = () => {
+      setFeedFriendUid(null);
+      setChatPeerUid(null);
+    };
+    window.addEventListener("locket:account-switched", onAccountSwitched);
+    return () => {
+      disposed = true;
+      unsub?.();
+      window.removeEventListener("locket:account-switched", onAccountSwitched);
+    };
   }, [isWidget]);
+
+  // Global desktop shortcuts: Ctrl+K (Command Palette), ? (Shortcuts), Alt+1..6 (Tabs)
+  useEffect(() => {
+    if (isWidget || authStatus !== "authenticated") return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setShortcutsOpen(false);
+        setPaletteOpen((v) => !v);
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const isEditing = Boolean(
+        target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable),
+      );
+      if (isEditing) return;
+
+      if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setPaletteOpen(false);
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key >= "1" && e.key <= "6") {
+        const targetNav = NAV_ITEMS[Number(e.key) - 1];
+        if (targetNav) {
+          e.preventDefault();
+          if (targetNav.id !== "feed") setFeedFriendUid(null);
+          setActiveTab(targetNav.id);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isWidget, authStatus]);
+
+  useEffect(() => {
+    if (!addAccountOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setAddAccountOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [addAccountOpen, setAddAccountOpen]);
 
   useEffect(() => {
     if (
@@ -94,54 +202,127 @@ function DesktopRouter() {
   }
 
   if (authStatus === "booting") {
-    return (
-      <div className="flex h-screen w-full items-center justify-center bg-[var(--bg-canvas)] text-sm text-[var(--text-secondary)]">
-        Đang khởi động Keepframe...
-      </div>
-    );
+    return <BootSplash />;
   }
 
   if (authStatus === "unauthenticated") {
-    return <LoginView />;
+    return (
+      <>
+        <LoginView />
+        <UpdateModal />
+      </>
+    );
   }
 
   return (
-    <AppShell
-      activeTab={activeTab}
-      onSelectTab={(tab) => {
-        if (tab !== "feed") setFeedFriendUid(null);
-        setActiveTab(tab);
-      }}
-    >
-      <Suspense fallback={<ViewFallback />}>
-        {activeTab === "feed" ? <FeedView initialFriendUid={feedFriendUid} /> : null}
-        {activeTab === "rollcall" ? <RollcallView /> : null}
-        {activeTab === "studio" ? <StudioView onPosted={() => setActiveTab("feed")} /> : null}
-        {activeTab === "chat" ? <ChatView initialPeerUid={chatPeerUid} /> : null}
-        {activeTab === "friends" ? (
-          <FriendsView
-            onOpenFeedForFriend={(friendUid) => {
-              setFeedFriendUid(friendUid);
-              setActiveTab("feed");
-            }}
-            onOpenChatWithFriend={(peerUid) => {
-              setChatPeerUid(peerUid);
-              setActiveTab("chat");
-            }}
-          />
+    <>
+      <AppShell
+        activeTab={activeTab}
+        onSelectTab={(tab) => {
+          if (tab !== "feed") setFeedFriendUid(null);
+          setActiveTab(tab);
+        }}
+        onOpenCommandPalette={() => {
+          setShortcutsOpen(false);
+          setPaletteOpen(true);
+        }}
+        onOpenShortcuts={() => {
+          setPaletteOpen(false);
+          setShortcutsOpen(true);
+        }}
+      >
+        {/* Keep-Alive FeedView: preserves scroll position, filter, and warm images across tab switches */}
+        <div className={activeTab === "feed" ? "contents" : "hidden"}>
+          <FeedView initialFriendUid={feedFriendUid} isActive={activeTab === "feed"} />
+        </div>
+
+        {/* Keep-Alive ChatView: mounts on first visit, preserves active thread & WebSocket state */}
+        {chatMounted ? (
+          <div className={activeTab === "chat" ? "contents" : "hidden"}>
+            <Suspense fallback={<ViewFallback />}>
+              <ChatView initialPeerUid={chatPeerUid} />
+            </Suspense>
+          </div>
         ) : null}
-        {activeTab === "settings" ? <SettingsView /> : null}
-      </Suspense>
-    </AppShell>
+
+        <Suspense fallback={<ViewFallback />}>
+          {activeTab === "rollcall" ? <RollcallView /> : null}
+          {activeTab === "studio" ? <StudioView onPosted={() => setActiveTab("feed")} /> : null}
+          {activeTab === "friends" ? (
+            <FriendsView
+              onOpenFeedForFriend={(friendUid) => {
+                setFeedFriendUid(friendUid);
+                setActiveTab("feed");
+              }}
+              onOpenChatWithFriend={(peerUid) => {
+                setChatPeerUid(peerUid);
+                setChatMounted(true);
+                setActiveTab("chat");
+              }}
+            />
+          ) : null}
+          {activeTab === "settings" ? <SettingsView /> : null}
+        </Suspense>
+      </AppShell>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onSelectTab={(tab) => {
+          if (tab !== "feed") setFeedFriendUid(null);
+          setActiveTab(tab);
+        }}
+        onOpenFeedForFriend={(friendUid) => {
+          setFeedFriendUid(friendUid);
+          setActiveTab("feed");
+        }}
+        onOpenChatWithFriend={(peerUid) => {
+          setChatPeerUid(peerUid);
+          setChatMounted(true);
+          setActiveTab("chat");
+        }}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+      />
+
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      {addAccountOpen ? (
+        <dialog
+          open
+          aria-label="Thêm tài khoản Locket"
+          className="fixed inset-0 z-50 m-0 flex h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-transparent p-4"
+        >
+          <button
+            type="button"
+            aria-label="Đóng cửa sổ thêm tài khoản"
+            onClick={() => setAddAccountOpen(false)}
+            className="fixed inset-0 bg-black/78 backdrop-blur-sm"
+          />
+          <div className="locket-modal-in relative z-10 w-full max-w-md">
+            <LoginView
+              variant="add-account"
+              onCancel={() => setAddAccountOpen(false)}
+              onSuccess={() => setAddAccountOpen(false)}
+            />
+          </div>
+        </dialog>
+      ) : null}
+
+      <UpdateModal />
+    </>
   );
 }
 
 export function App() {
   return (
     <AppErrorBoundary variant="main">
-      <LocketProvider>
-        <DesktopRouter />
-      </LocketProvider>
+      <ToastProvider>
+        <UpdaterProvider>
+          <LocketProvider>
+            <DesktopRouter />
+          </LocketProvider>
+        </UpdaterProvider>
+      </ToastProvider>
     </AppErrorBoundary>
   );
 }

@@ -407,6 +407,66 @@ impl ScanResult {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSummary {
+    pub uid: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub phone: Option<String>,
+    #[serde(default)]
+    pub profile_picture_url: Option<String>,
+    #[serde(default)]
+    pub added_at_ms: u64,
+    #[serde(default)]
+    pub last_used_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountProfileUpdate {
+    pub uid: String,
+    pub display_name: Option<String>,
+    pub username: Option<String>,
+    pub email: Option<String>,
+    pub phone: Option<String>,
+    pub profile_picture_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountsVault {
+    pub version: u32,
+    pub active_uid: Option<String>,
+    #[serde(default)]
+    pub accounts: Vec<AccountSummary>,
+}
+
+fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn validate_safe_account_uid(uid: &str) -> Result<String, String> {
+    let trimmed = uid.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 128
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err("Mã tài khoản (UID) không hợp lệ.".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
 fn app_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
@@ -416,16 +476,36 @@ fn app_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn app_session_path(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app_dir(app)?.join("session.json"))
+fn accounts_vault_path(base_dir: &Path) -> PathBuf {
+    base_dir.join("accounts.json")
+}
+
+fn sessions_dir(base_dir: &Path) -> Result<PathBuf, String> {
+    let dir = base_dir.join("sessions");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Failed creating sessions dir: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok(dir)
+}
+
+fn account_session_path(base_dir: &Path, uid: &str) -> Result<PathBuf, String> {
+    let safe_uid = validate_safe_account_uid(uid)?;
+    Ok(sessions_dir(base_dir)?.join(format!("{safe_uid}.json")))
+}
+
+fn legacy_session_path(base_dir: &Path) -> PathBuf {
+    base_dir.join("session.json")
 }
 
 fn app_config_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app_dir(app)?.join("config.json"))
 }
 
-fn app_logged_out_marker(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app_dir(app)?.join("logged-out.flag"))
+fn logged_out_marker(base_dir: &Path) -> PathBuf {
+    base_dir.join("logged-out.flag")
 }
 
 /// Dev-only helper for reading `.env` / `.keepframe-session.json` from the local workspace.
@@ -1035,40 +1115,122 @@ fn write_protected_session_file(path: &Path, plaintext_json: &str) -> Result<(),
     Ok(())
 }
 
-#[tauri::command]
-pub fn load_session_json(app: AppHandle) -> Result<Option<String>, String> {
-    let path = app_session_path(&app)?;
-    if path.exists() {
-        let raw = std::fs::read_to_string(&path)
-            .map_err(|e| format!("Failed reading session file: {e}"))?;
-        let (plaintext, needs_migration) = match unprotect_session_json(&raw) {
-            Ok(pair) => pair,
-            Err(_) => {
-                // If an encrypted session cannot be decrypted (e.g. copied from another machine),
-                // force a clean re-login instead of crashing startup.
-                return Ok(None);
-            }
-        };
-        if needs_migration {
-            restrict_sensitive_file_permissions(&path);
-            if let Ok(protected) = protect_session_json(&plaintext) {
-                if protected != raw {
-                    let tmp = path.with_extension("json.tmp");
-                    if std::fs::write(&tmp, &protected).is_ok() {
-                        restrict_sensitive_file_permissions(&tmp);
-                        if std::fs::rename(&tmp, &path).is_ok() {
-                            restrict_sensitive_file_permissions(&path);
-                        } else {
-                            let _ = std::fs::remove_file(&tmp);
-                        }
+fn read_protected_session_file(path: &Path) -> Result<Option<String>, String> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| format!("Failed reading session file: {e}"))?;
+    let (plaintext, needs_migration) = match unprotect_session_json(&raw) {
+        Ok(pair) => pair,
+        Err(_) => return Ok(None),
+    };
+    if needs_migration {
+        restrict_sensitive_file_permissions(path);
+        if let Ok(protected) = protect_session_json(&plaintext) {
+            if protected != raw {
+                let tmp = path.with_extension("json.tmp");
+                if std::fs::write(&tmp, &protected).is_ok() {
+                    restrict_sensitive_file_permissions(&tmp);
+                    if std::fs::rename(&tmp, path).is_ok() {
+                        restrict_sensitive_file_permissions(path);
+                    } else {
+                        let _ = std::fs::remove_file(&tmp);
                     }
                 }
             }
         }
-        return Ok(Some(plaintext));
+    }
+    Ok(Some(plaintext))
+}
+
+fn write_accounts_vault(base_dir: &Path, vault: &AccountsVault) -> Result<(), String> {
+    let path = accounts_vault_path(base_dir);
+    let serialized = serde_json::to_string_pretty(vault)
+        .map_err(|e| format!("Failed serializing accounts vault: {e}"))?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, &serialized).map_err(|e| format!("Failed writing temp vault: {e}"))?;
+    restrict_sensitive_file_permissions(&tmp);
+    std::fs::rename(&tmp, &path).map_err(|e| format!("Failed saving accounts vault: {e}"))?;
+    restrict_sensitive_file_permissions(&path);
+    Ok(())
+}
+
+fn extract_session_identity(plaintext_json: &str) -> Option<(String, Option<String>, Option<String>)> {
+    let parsed = serde_json::from_str::<serde_json::Value>(plaintext_json).ok()?;
+    let uid = parsed.get("uid")?.as_str()?;
+    let safe_uid = validate_safe_account_uid(uid).ok()?;
+    let email = parsed
+        .get("email")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let phone = parsed
+        .get("phone")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    Some((safe_uid, email, phone))
+}
+
+fn load_or_migrate_vault(base_dir: &Path) -> Result<AccountsVault, String> {
+    let vault_path = accounts_vault_path(base_dir);
+    if vault_path.exists() {
+        let raw = std::fs::read_to_string(&vault_path)
+            .map_err(|e| format!("Failed reading accounts vault: {e}"))?;
+        if let Ok(mut vault) = serde_json::from_str::<AccountsVault>(&raw) {
+            if vault.version == 0 {
+                vault.version = 1;
+            }
+            return Ok(vault);
+        }
     }
 
-    if app_logged_out_marker(&app)?.exists() {
+    let mut vault = AccountsVault {
+        version: 1,
+        active_uid: None,
+        accounts: Vec::new(),
+    };
+
+    // Seamless auto-migration from v1.0/v1.1 single-account `session.json`
+    let legacy = legacy_session_path(base_dir);
+    if legacy.exists() {
+        if let Ok(Some(plaintext)) = read_protected_session_file(&legacy) {
+            if let Some((uid, email, phone)) = extract_session_identity(&plaintext) {
+                let target = account_session_path(base_dir, &uid)?;
+                write_protected_session_file(&target, &plaintext)?;
+                let now = now_unix_ms();
+                vault.active_uid = Some(uid.clone());
+                vault.accounts.push(AccountSummary {
+                    uid,
+                    display_name: None,
+                    username: None,
+                    email,
+                    phone,
+                    profile_picture_url: None,
+                    added_at_ms: now,
+                    last_used_at_ms: now,
+                });
+                write_accounts_vault(base_dir, &vault)?;
+                let _ = std::fs::remove_file(&legacy);
+            }
+        }
+    }
+
+    Ok(vault)
+}
+
+fn load_active_session_in_dir(base_dir: &Path) -> Result<Option<String>, String> {
+    let vault = load_or_migrate_vault(base_dir)?;
+    if let Some(active_uid) = vault.active_uid.as_deref() {
+        if let Ok(path) = account_session_path(base_dir, active_uid) {
+            if let Some(plaintext) = read_protected_session_file(&path)? {
+                return Ok(Some(plaintext));
+            }
+        }
+    }
+
+    if logged_out_marker(base_dir).exists() {
         return Ok(None);
     }
 
@@ -1082,26 +1244,193 @@ pub fn load_session_json(app: AppHandle) -> Result<Option<String>, String> {
     Ok(None)
 }
 
-#[tauri::command]
-pub fn save_session_json(app: AppHandle, json: String) -> Result<(), String> {
-    let marker = app_logged_out_marker(&app)?;
+fn save_session_in_dir(base_dir: &Path, json: &str) -> Result<AccountsVault, String> {
+    let marker = logged_out_marker(base_dir);
     if marker.exists() {
         let _ = std::fs::remove_file(&marker);
     }
-    let path = app_session_path(&app)?;
-    write_protected_session_file(&path, &json)?;
+
+    let (uid, email, phone) = extract_session_identity(json)
+        .ok_or_else(|| "Phiên đăng nhập không chứa UID tài khoản hợp lệ.".to_string())?;
+    let target = account_session_path(base_dir, &uid)?;
+    write_protected_session_file(&target, json)?;
+
+    let mut vault = load_or_migrate_vault(base_dir)?;
+    let now = now_unix_ms();
+    if let Some(existing) = vault.accounts.iter_mut().find(|a| a.uid == uid) {
+        if email.is_some() {
+            existing.email = email;
+        }
+        if phone.is_some() {
+            existing.phone = phone;
+        }
+        existing.last_used_at_ms = now;
+    } else {
+        vault.accounts.push(AccountSummary {
+            uid: uid.clone(),
+            display_name: None,
+            username: None,
+            email,
+            phone,
+            profile_picture_url: None,
+            added_at_ms: now,
+            last_used_at_ms: now,
+        });
+    }
+    vault.active_uid = Some(uid);
+    vault.version = 1;
+    write_accounts_vault(base_dir, &vault)?;
+
+    let legacy = legacy_session_path(base_dir);
+    if legacy.exists() {
+        let _ = std::fs::remove_file(&legacy);
+    }
+
+    Ok(vault)
+}
+
+fn remove_account_in_dir(base_dir: &Path, target_uid: &str) -> Result<AccountsVault, String> {
+    let safe_uid = validate_safe_account_uid(target_uid)?;
+    let path = account_session_path(base_dir, &safe_uid)?;
+    if path.exists() {
+        std::fs::remove_file(&path).map_err(|e| format!("Failed removing account session: {e}"))?;
+    }
+
+    let mut vault = load_or_migrate_vault(base_dir)?;
+    vault.accounts.retain(|a| a.uid != safe_uid);
+
+    if vault.active_uid.as_deref() == Some(safe_uid.as_str()) {
+        vault.active_uid = vault
+            .accounts
+            .iter()
+            .max_by_key(|a| a.last_used_at_ms)
+            .map(|a| a.uid.clone());
+    }
+
+    if vault.active_uid.is_none() {
+        let marker = logged_out_marker(base_dir);
+        let _ = std::fs::write(&marker, "1");
+    }
+
+    write_accounts_vault(base_dir, &vault)?;
+    Ok(vault)
+}
+
+fn switch_account_in_dir(base_dir: &Path, target_uid: &str) -> Result<AccountsVault, String> {
+    let safe_uid = validate_safe_account_uid(target_uid)?;
+    let path = account_session_path(base_dir, &safe_uid)?;
+    if !path.exists() {
+        return Err("Không tìm thấy phiên đăng nhập đã lưu cho tài khoản này.".to_string());
+    }
+    let mut vault = load_or_migrate_vault(base_dir)?;
+    let now = now_unix_ms();
+    if let Some(entry) = vault.accounts.iter_mut().find(|a| a.uid == safe_uid) {
+        entry.last_used_at_ms = now;
+    } else {
+        vault.accounts.push(AccountSummary {
+            uid: safe_uid.clone(),
+            display_name: None,
+            username: None,
+            email: None,
+            phone: None,
+            profile_picture_url: None,
+            added_at_ms: now,
+            last_used_at_ms: now,
+        });
+    }
+    vault.active_uid = Some(safe_uid);
+    let marker = logged_out_marker(base_dir);
+    if marker.exists() {
+        let _ = std::fs::remove_file(&marker);
+    }
+    write_accounts_vault(base_dir, &vault)?;
+    Ok(vault)
+}
+
+fn upsert_account_profile_in_dir(
+    base_dir: &Path,
+    patch: AccountProfileUpdate,
+) -> Result<AccountsVault, String> {
+    let safe_uid = validate_safe_account_uid(&patch.uid)?;
+    let mut vault = load_or_migrate_vault(base_dir)?;
+    let now = now_unix_ms();
+    if let Some(entry) = vault.accounts.iter_mut().find(|a| a.uid == safe_uid) {
+        if patch.display_name.is_some() {
+            entry.display_name = patch.display_name;
+        }
+        if patch.username.is_some() {
+            entry.username = patch.username;
+        }
+        if patch.email.is_some() {
+            entry.email = patch.email;
+        }
+        if patch.phone.is_some() {
+            entry.phone = patch.phone;
+        }
+        if patch.profile_picture_url.is_some() {
+            entry.profile_picture_url = patch.profile_picture_url;
+        }
+        entry.last_used_at_ms = now;
+        write_accounts_vault(base_dir, &vault)?;
+    }
+    Ok(vault)
+}
+
+#[tauri::command]
+pub fn load_session_json(app: AppHandle) -> Result<Option<String>, String> {
+    let dir = app_dir(&app)?;
+    load_active_session_in_dir(&dir)
+}
+
+#[tauri::command]
+pub fn save_session_json(app: AppHandle, json: String) -> Result<(), String> {
+    let dir = app_dir(&app)?;
+    let _ = save_session_in_dir(&dir, &json)?;
     Ok(())
 }
 
 #[tauri::command]
 pub fn clear_session_json(app: AppHandle) -> Result<(), String> {
-    let path = app_session_path(&app)?;
-    if path.exists() {
-        std::fs::remove_file(&path).map_err(|e| format!("Failed clearing session: {e}"))?;
+    let dir = app_dir(&app)?;
+    let vault = load_or_migrate_vault(&dir)?;
+    if let Some(active_uid) = vault.active_uid {
+        let _ = remove_account_in_dir(&dir, &active_uid)?;
+    } else {
+        let legacy = legacy_session_path(&dir);
+        if legacy.exists() {
+            let _ = std::fs::remove_file(&legacy);
+        }
+        let marker = logged_out_marker(&dir);
+        std::fs::write(&marker, "1").map_err(|e| format!("Failed writing logout marker: {e}"))?;
     }
-    let marker = app_logged_out_marker(&app)?;
-    std::fs::write(&marker, "1").map_err(|e| format!("Failed writing logout marker: {e}"))?;
     Ok(())
+}
+
+#[tauri::command]
+pub fn list_saved_accounts(app: AppHandle) -> Result<AccountsVault, String> {
+    let dir = app_dir(&app)?;
+    load_or_migrate_vault(&dir)
+}
+
+#[tauri::command]
+pub fn upsert_saved_account_profile(
+    app: AppHandle,
+    profile: AccountProfileUpdate,
+) -> Result<AccountsVault, String> {
+    let dir = app_dir(&app)?;
+    upsert_account_profile_in_dir(&dir, profile)
+}
+
+#[tauri::command]
+pub fn switch_active_account(app: AppHandle, uid: String) -> Result<AccountsVault, String> {
+    let dir = app_dir(&app)?;
+    switch_account_in_dir(&dir, &uid)
+}
+
+#[tauri::command]
+pub fn remove_saved_account(app: AppHandle, uid: String) -> Result<AccountsVault, String> {
+    let dir = app_dir(&app)?;
+    remove_account_in_dir(&dir, &uid)
 }
 
 #[tauri::command]
@@ -1428,5 +1757,79 @@ mod tests {
         // Exceeds cumulative remaining budget (60 bytes) -> returns Err
         let mut bomb = Cursor::new(vec![b'C'; 90]);
         assert!(read_bounded_bytes(&mut bomb, 100, &mut budget).is_err());
+    }
+
+    #[test]
+    fn multi_account_vault_migrates_switches_and_removes_cleanly() {
+        use super::{
+            legacy_session_path, load_active_session_in_dir, remove_account_in_dir,
+            save_session_in_dir, switch_account_in_dir, upsert_account_profile_in_dir,
+            validate_safe_account_uid, AccountProfileUpdate,
+        };
+
+        assert!(validate_safe_account_uid("validUid_123-abc").is_ok());
+        assert!(validate_safe_account_uid("../evil").is_err());
+        assert!(validate_safe_account_uid("uid/sub").is_err());
+        assert!(validate_safe_account_uid("").is_err());
+
+        let tmp = std::env::temp_dir().join(format!(
+            "keepframe_vault_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // 1. Seed legacy v1.1 session.json and verify automatic migration
+        let s1 = r#"{"uid":"userA","email":"a@example.com","idToken":"tA","refreshToken":"rA"}"#;
+        std::fs::write(legacy_session_path(&tmp), s1).unwrap();
+        let loaded = load_active_session_in_dir(&tmp).unwrap().unwrap();
+        assert_eq!(loaded, s1);
+        assert!(!legacy_session_path(&tmp).exists());
+
+        // 2. Add second account and enrich profile metadata
+        let s2 = r#"{"uid":"userB","email":"b@example.com","idToken":"tB","refreshToken":"rB"}"#;
+        let vault_after_b = save_session_in_dir(&tmp, s2).unwrap();
+        assert_eq!(vault_after_b.active_uid.as_deref(), Some("userB"));
+        assert_eq!(vault_after_b.accounts.len(), 2);
+
+        let vault_prof = upsert_account_profile_in_dir(
+            &tmp,
+            AccountProfileUpdate {
+                uid: "userB".into(),
+                display_name: Some("User B".into()),
+                username: Some("userb".into()),
+                email: None,
+                phone: None,
+                profile_picture_url: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            vault_prof
+                .accounts
+                .iter()
+                .find(|a| a.uid == "userB")
+                .and_then(|a| a.username.as_deref()),
+            Some("userb")
+        );
+
+        // 3. Switch back to userA and verify session content switches atomically
+        let vault_sw = switch_account_in_dir(&tmp, "userA").unwrap();
+        assert_eq!(vault_sw.active_uid.as_deref(), Some("userA"));
+        assert_eq!(load_active_session_in_dir(&tmp).unwrap().unwrap(), s1);
+
+        // 4. Remove active account userA -> auto-falls back to remaining account userB
+        let vault_rem = remove_account_in_dir(&tmp, "userA").unwrap();
+        assert_eq!(vault_rem.active_uid.as_deref(), Some("userB"));
+        assert_eq!(vault_rem.accounts.len(), 1);
+        assert_eq!(load_active_session_in_dir(&tmp).unwrap().unwrap(), s2);
+
+        // 5. Remove final account -> active_uid becomes None
+        let vault_empty = remove_account_in_dir(&tmp, "userB").unwrap();
+        assert!(vault_empty.active_uid.is_none());
+        assert!(vault_empty.accounts.is_empty());
+        assert!(load_active_session_in_dir(&tmp).unwrap().is_none());
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

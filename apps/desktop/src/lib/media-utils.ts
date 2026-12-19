@@ -42,29 +42,71 @@ async function canvasToWebpBytes(
   return jpegBlob ? new Uint8Array(await jpegBlob.arrayBuffer()) : rawBytes;
 }
 
+export interface SquareCropOptions {
+  zoom?: number;
+  /** Normalized horizontal pan in [-1, 1] where 0 is centered, -1 is left edge, +1 is right edge. */
+  offsetX?: number;
+  /** Normalized vertical pan in [-1, 1] where 0 is centered, -1 is top edge, +1 is bottom edge. */
+  offsetY?: number;
+}
+
+export interface SquareCropRect {
+  sx: number;
+  sy: number;
+  cropSide: number;
+  maxDx: number;
+  maxDy: number;
+}
+
 /**
- * Center-crops any image Blob/File to a 1:1 square and encodes it as WebP bytes.
+ * Pure pixel-exact 1:1 square crop calculator shared between live Studio preview and Canvas export.
+ */
+export function computeSquareCropRect(
+  imgWidth: number,
+  imgHeight: number,
+  crop?: SquareCropOptions,
+): SquareCropRect {
+  const safeW = Math.max(1, imgWidth);
+  const safeH = Math.max(1, imgHeight);
+  const zoom = Math.min(2.5, Math.max(1, crop?.zoom ?? 1));
+  const offsetX = Math.min(1, Math.max(-1, crop?.offsetX ?? 0));
+  const offsetY = Math.min(1, Math.max(-1, crop?.offsetY ?? 0));
+
+  const baseSide = Math.min(safeW, safeH);
+  const cropSide = Math.max(1, baseSide / zoom);
+  const maxDx = Math.max(0, (safeW - cropSide) / 2);
+  const maxDy = Math.max(0, (safeH - cropSide) / 2);
+
+  const cx = safeW / 2 + offsetX * maxDx;
+  const cy = safeH / 2 + offsetY * maxDy;
+  const sx = Math.min(Math.max(0, cx - cropSide / 2), Math.max(0, safeW - cropSide));
+  const sy = Math.min(Math.max(0, cy - cropSide / 2), Math.max(0, safeH - cropSide));
+
+  return { sx, sy, cropSide, maxDx, maxDy };
+}
+
+/**
+ * Crops any image Blob/File to a 1:1 square (centered or custom pan/zoom) and encodes it as WebP bytes.
  */
 export async function convertImageBlobToSquareWebp(
   blob: Blob,
   size = 1080,
   quality = 0.88,
+  crop?: SquareCropOptions,
 ): Promise<Uint8Array> {
   const bitmap = await createImageBitmap(blob);
   try {
-    const side = Math.min(bitmap.width, bitmap.height);
-    const sx = Math.floor((bitmap.width - side) / 2);
-    const sy = Math.floor((bitmap.height - side) / 2);
-    const targetSize = Math.min(size, side);
+    const { sx, sy, cropSide } = computeSquareCropRect(bitmap.width, bitmap.height, crop);
+    const targetSize = Math.min(size, Math.round(cropSide));
 
     const canvas = document.createElement("canvas");
-    canvas.width = targetSize;
-    canvas.height = targetSize;
+    canvas.width = Math.max(1, targetSize);
+    canvas.height = Math.max(1, targetSize);
     const ctx = canvas.getContext("2d");
     if (!ctx) {
       throw new Error("Canvas 2D context unavailable.");
     }
-    ctx.drawImage(bitmap, sx, sy, side, side, 0, 0, targetSize, targetSize);
+    ctx.drawImage(bitmap, sx, sy, cropSide, cropSide, 0, 0, canvas.width, canvas.height);
 
     return await canvasToWebpBytes(canvas, quality, "Failed encoding WebP thumbnail.");
   } finally {

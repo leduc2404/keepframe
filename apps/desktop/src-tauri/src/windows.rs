@@ -2,12 +2,22 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager, PhysicalPosition, Position, State, WebviewWindow};
+use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, Position, Size, State, WebviewWindow};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct WidgetPosition {
     pub x: i32,
     pub y: i32,
+    #[serde(default)]
+    pub size_preset: Option<String>,
+}
+
+pub fn widget_dimensions_for_preset(preset: &str) -> (&'static str, f64, f64) {
+    match preset {
+        "sm" | "compact" => ("sm", 280.0, 304.0),
+        "lg" | "large" => ("lg", 432.0, 464.0),
+        _ => ("md", 356.0, 384.0),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -24,6 +34,7 @@ pub struct PlatformInfo {
 pub struct WidgetRuntimeConfig {
     pub mode: String,
     pub locked: bool,
+    pub size_preset: String,
 }
 
 impl Default for WidgetRuntimeConfig {
@@ -31,6 +42,7 @@ impl Default for WidgetRuntimeConfig {
         Self {
             mode: "desktop".to_string(),
             locked: false,
+            size_preset: "md".to_string(),
         }
     }
 }
@@ -57,6 +69,22 @@ impl WidgetState {
             .lock()
             .map(|g| g.mode.clone())
             .unwrap_or_else(|_| "desktop".to_string())
+    }
+
+    #[allow(dead_code)]
+    pub fn current_size_preset(&self) -> String {
+        self.config
+            .lock()
+            .map(|g| g.size_preset.clone())
+            .unwrap_or_else(|_| "md".to_string())
+    }
+
+    pub fn toggle_locked(&self) -> bool {
+        if let Ok(mut guard) = self.config.lock() {
+            guard.locked = !guard.locked;
+            return guard.locked;
+        }
+        false
     }
 }
 
@@ -250,7 +278,15 @@ pub fn save_widget_position(app: &AppHandle, x: i32, y: i32) {
         *guard = Some((x, y, now));
     }
     if let Ok(path) = widget_pos_path(app) {
-        if let Ok(json) = serde_json::to_string(&WidgetPosition { x, y }) {
+        let existing_preset = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|r| serde_json::from_str::<WidgetPosition>(&r).ok())
+            .and_then(|p| p.size_preset);
+        if let Ok(json) = serde_json::to_string(&WidgetPosition {
+            x,
+            y,
+            size_preset: existing_preset,
+        }) {
             let tmp = path.with_extension("json.tmp");
             if std::fs::write(&tmp, json).is_ok() {
                 let _ = std::fs::rename(&tmp, &path);
@@ -271,7 +307,15 @@ pub fn flush_widget_position(app: &AppHandle, win: &WebviewWindow) {
             *guard = Some((pos.x, pos.y, Instant::now()));
         }
         if let Ok(path) = widget_pos_path(app) {
-            if let Ok(json) = serde_json::to_string(&WidgetPosition { x: pos.x, y: pos.y }) {
+            let existing_preset = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|r| serde_json::from_str::<WidgetPosition>(&r).ok())
+                .and_then(|p| p.size_preset);
+            if let Ok(json) = serde_json::to_string(&WidgetPosition {
+                x: pos.x,
+                y: pos.y,
+                size_preset: existing_preset,
+            }) {
                 let tmp = path.with_extension("json.tmp");
                 if std::fs::write(&tmp, json).is_ok() {
                     let _ = std::fs::rename(&tmp, &path);
@@ -750,6 +794,22 @@ pub fn apply_widget_mode_for_window(win: &WebviewWindow, mode: &str) {
 
 pub fn init_widget_window(app: &AppHandle, state: &WidgetState) {
     if let Some(win) = app.get_webview_window("widget") {
+        if let Ok(path) = widget_pos_path(app) {
+            if let Ok(raw) = std::fs::read_to_string(&path) {
+                if let Ok(saved) = serde_json::from_str::<WidgetPosition>(&raw) {
+                    if let Some(preset) = saved.size_preset {
+                        let (norm, w, h) = widget_dimensions_for_preset(&preset);
+                        if let Ok(mut guard) = state.config.lock() {
+                            guard.size_preset = norm.to_string();
+                        }
+                        let _ = win.set_size(Size::Logical(LogicalSize {
+                            width: w,
+                            height: h,
+                        }));
+                    }
+                }
+            }
+        }
         restore_widget_position(app, &win);
         let mode = state.current_mode();
         apply_widget_mode_for_window(&win, &mode);
@@ -833,6 +893,55 @@ pub fn set_widget_locked(state: State<'_, WidgetState>, locked: bool) -> Result<
         guard.locked = locked;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn set_widget_size(
+    app: AppHandle,
+    state: State<'_, WidgetState>,
+    preset: String,
+) -> Result<String, String> {
+    let (norm, width, height) = widget_dimensions_for_preset(&preset);
+    if let Ok(mut guard) = state.config.lock() {
+        guard.size_preset = norm.to_string();
+    }
+    let win = app
+        .get_webview_window("widget")
+        .ok_or_else(|| "Widget window is not registered".to_string())?;
+
+    win.set_size(Size::Logical(LogicalSize { width, height }))
+        .map_err(|e| format!("Không thể thay đổi kích thước Widget: {e}"))?;
+
+    // Persist size preset alongside coordinates and re-clamp to monitor bounds
+    if let Ok(path) = widget_pos_path(&app) {
+        let mut record = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|r| serde_json::from_str::<WidgetPosition>(&r).ok())
+            .unwrap_or(WidgetPosition {
+                x: 0,
+                y: 0,
+                size_preset: None,
+            });
+        if detect_platform_info().supports_widget_position {
+            if let Ok(pos) = win.outer_position() {
+                if pos.x > -10000 && pos.y > -10000 {
+                    record.x = pos.x;
+                    record.y = pos.y;
+                }
+            }
+        }
+        record.size_preset = Some(norm.to_string());
+        if let Ok(json) = serde_json::to_string(&record) {
+            let tmp = path.with_extension("json.tmp");
+            if std::fs::write(&tmp, json).is_ok() {
+                let _ = std::fs::rename(&tmp, &path);
+            }
+        }
+    }
+
+    let mode = state.current_mode();
+    apply_widget_mode_for_window(&win, &mode);
+    Ok(norm.to_string())
 }
 
 #[tauri::command]
@@ -959,5 +1068,13 @@ mod tests {
 
         let disabled = format!("{entry}Hidden=true\n");
         assert!(!is_xdg_autostart_active(&disabled));
+    }
+
+    #[test]
+    fn maps_widget_size_presets_with_safe_fallback() {
+        assert_eq!(widget_dimensions_for_preset("sm"), ("sm", 280.0, 304.0));
+        assert_eq!(widget_dimensions_for_preset("md"), ("md", 356.0, 384.0));
+        assert_eq!(widget_dimensions_for_preset("lg"), ("lg", 432.0, 464.0));
+        assert_eq!(widget_dimensions_for_preset("unknown"), ("md", 356.0, 384.0));
     }
 }

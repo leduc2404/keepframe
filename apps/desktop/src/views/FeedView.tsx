@@ -4,25 +4,48 @@ import {
   type MomentViewsResult,
   OFFICIAL_REACTION_EMOJIS,
   type UserProfile,
-  stripLeadingSfSymbol,
+  parseReviewOverlay,
+  sanitizeCaptionText,
 } from "@keepframe/core";
 import {
   ChevronLeft,
   ChevronRight,
   Download,
   Eye,
+  Heart,
   Maximize2,
   Play,
   Send,
   Share2,
   Trash2,
+  Users,
   Volume2,
   VolumeX,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
-import { type FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type RefObject,
+  type WheelEvent,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  NoelCardSnowDrift,
+  NoelCornerFrost,
+  NoelSnowflakeMark,
+} from "../components/NoelDecorations.tsx";
 import { OverlayPill } from "../components/OverlayPill.tsx";
+import { SmartMediaImage } from "../components/SmartMediaImage.tsx";
+import { useToast } from "../components/ToastProvider.tsx";
 import { type FeedLayoutMode, useLocket } from "../lib/client-context.tsx";
+import { prefetchAdjacentMoments } from "../lib/media-cache.ts";
 import {
   formatDateTimeFull,
   formatRelativeTimeVi,
@@ -33,9 +56,11 @@ import { saveMediaToDisk } from "../lib/runtime.ts";
 
 interface FeedViewProps {
   initialFriendUid?: string | null;
+  isActive?: boolean;
 }
 
-const SKELETON_KEYS = ["sk1", "sk2", "sk3", "sk4", "sk5", "sk6"];
+const SKELETON_KEYS = ["sk1", "sk2", "sk3", "sk4", "sk5", "sk6", "sk7", "sk8"];
+const RECENT_24H_MS = 24 * 60 * 60 * 1000;
 
 function getDateBucketLabel(dateInput: Date | string | number | null | undefined): string {
   const date = toValidDate(dateInput);
@@ -51,8 +76,18 @@ function getDateBucketLabel(dateInput: Date | string | number | null | undefined
 }
 
 function getDisplayCaption(m: MomentItem): string {
-  const raw = m.caption || m.overlays[0]?.text || m.overlays[0]?.altText || "";
-  return stripLeadingSfSymbol(raw);
+  const firstCaptionOverlay =
+    m.overlays.find((ov) => ov.overlayType === "caption") ?? m.overlays[0];
+  const review = parseReviewOverlay(firstCaptionOverlay, m.caption);
+  if (review) {
+    const stars = `${"★".repeat(review.rating)}${"☆".repeat(5 - review.rating)}`;
+    return review.comment ? `${stars} ${review.comment}` : stars;
+  }
+  return (
+    sanitizeCaptionText(m.caption) ||
+    sanitizeCaptionText(firstCaptionOverlay?.text) ||
+    sanitizeCaptionText(firstCaptionOverlay?.altText)
+  );
 }
 
 interface MomentGridCardProps {
@@ -60,6 +95,8 @@ interface MomentGridCardProps {
   index: number;
   active: boolean;
   onSelect: (idx: number) => void;
+  onQuickHeart: (moment: MomentItem) => void;
+  onQuickSave: (moment: MomentItem) => void;
 }
 
 const MomentGridCard = memo(function MomentGridCard({
@@ -67,49 +104,74 @@ const MomentGridCard = memo(function MomentGridCard({
   index: idx,
   active,
   onSelect,
+  onQuickHeart,
+  onQuickSave,
 }: MomentGridCardProps) {
   const cardCaption = getDisplayCaption(m);
   const relative = formatRelativeTimeVi(m.createdAt);
-  const safeThumbUrl = sanitizeTrustedMediaUrl(m.thumbnailUrl);
+  const safeThumbUrl = sanitizeTrustedMediaUrl(m.thumbnailUrl ?? m.imageUrl);
 
   return (
-    <button
-      type="button"
-      onClick={() => onSelect(idx)}
-      className={`group relative aspect-square w-full overflow-hidden rounded-2xl border bg-[var(--bg-surface)] text-left transition duration-200 ${
+    <div
+      className={`group relative aspect-square w-full overflow-hidden rounded-2xl border bg-[var(--bg-surface)] transition duration-200 ${
         active
-          ? "border-[var(--accent-amber)] ring-2 ring-[var(--accent-amber)]/45 shadow-[0_10px_28px_rgba(255,184,0,0.16)]"
-          : "border-[var(--border-hairline)] hover:-translate-y-0.5 hover:border-[var(--border-strong)]"
+          ? "border-[var(--accent-amber)] ring-2 ring-[var(--accent-amber)]/45 shadow-[0_12px_30px_rgba(255,184,0,0.18)]"
+          : "border-[var(--border-hairline)] hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:shadow-[0_12px_28px_rgba(0,0,0,0.45)]"
       }`}
     >
-      {safeThumbUrl ? (
-        <img
-          src={safeThumbUrl}
-          alt={cardCaption || "Locket thumbnail"}
-          loading="lazy"
-          decoding="async"
-          referrerPolicy="no-referrer"
-          className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-        />
-      ) : null}
+      <button
+        type="button"
+        onClick={() => onSelect(idx)}
+        className="relative block h-full w-full text-left"
+      >
+        {safeThumbUrl ? (
+          <SmartMediaImage
+            src={safeThumbUrl}
+            alt={cardCaption || "Locket thumbnail"}
+            className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+          />
+        ) : null}
 
-      <span className="absolute left-2 top-2 rounded-full border border-white/10 bg-black/60 px-2 py-0.5 text-[11px] font-medium text-white/90 backdrop-blur-md tabular-nums">
-        {relative}
-      </span>
-
-      {m.videoUrl ? (
-        <span className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white backdrop-blur-md">
-          <Play className="h-3 w-3 fill-current" />
+        <span className="absolute left-2 top-2 rounded-full border border-white/10 bg-black/62 px-2 py-0.5 text-[11px] font-medium text-white/92 backdrop-blur-md tabular-nums">
+          {relative}
         </span>
-      ) : null}
 
-      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent p-2.5 pt-7">
-        <div className="truncate text-xs font-semibold text-white">
-          {m.author?.displayName ?? m.userUid.slice(0, 8)}
+        {m.videoUrl ? (
+          <span className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white backdrop-blur-md transition group-hover:opacity-0">
+            <Play className="h-3 w-3 fill-current" />
+          </span>
+        ) : null}
+
+        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent p-2.5 pt-7">
+          <div className="truncate text-xs font-semibold text-white">
+            {m.author?.displayName ?? m.userUid.slice(0, 8)}
+          </div>
+          {cardCaption ? <div className="truncate text-xs text-white/85">{cardCaption}</div> : null}
         </div>
-        {cardCaption ? <div className="truncate text-xs text-white/85">{cardCaption}</div> : null}
+      </button>
+
+      {/* Subtle Hover Quick Actions (non-nested sibling controls) */}
+      <div className="pointer-events-none absolute right-2 top-2 z-10 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
+        <button
+          type="button"
+          onClick={() => onQuickHeart(m)}
+          aria-label="Thả tim nhanh"
+          title="Thả tim ❤️"
+          className="flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-black/72 text-white backdrop-blur-md transition hover:scale-105 hover:border-[var(--accent-amber)] hover:text-[var(--accent-amber)]"
+        >
+          <Heart className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => onQuickSave(m)}
+          aria-label="Lưu ảnh hoặc video về máy"
+          title="Lưu về máy"
+          className="flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-black/72 text-white backdrop-blur-md transition hover:scale-105 hover:border-[var(--accent-amber)] hover:text-[var(--accent-amber)]"
+        >
+          <Download className="h-3.5 w-3.5" />
+        </button>
       </div>
-    </button>
+    </div>
   );
 });
 
@@ -125,6 +187,8 @@ interface MomentMediaFrameProps {
   maxWidthClass?: string;
   positionLabel?: string;
   showAmbientBackdrop?: boolean;
+  burstEmoji?: string | null;
+  videoRef?: RefObject<HTMLVideoElement | null>;
 }
 
 function MomentMediaFrame({
@@ -139,7 +203,13 @@ function MomentMediaFrame({
   maxWidthClass = "max-w-[340px]",
   positionLabel,
   showAmbientBackdrop = false,
+  burstEmoji = null,
+  videoRef,
 }: MomentMediaFrameProps) {
+  const [zoomedMomentUid, setZoomedMomentUid] = useState<string | null>(null);
+  const zoomed = zoomedMomentUid === moment.momentUid;
+  const toggleZoom = () =>
+    setZoomedMomentUid((cur) => (cur === moment.momentUid ? null : moment.momentUid));
   const safeVideoUrl = sanitizeTrustedMediaUrl(moment.videoUrl);
   const safeThumbUrl = sanitizeTrustedMediaUrl(moment.thumbnailUrl);
   const safeImageUrl = sanitizeTrustedMediaUrl(moment.imageUrl ?? moment.thumbnailUrl);
@@ -148,10 +218,11 @@ function MomentMediaFrame({
 
   const frame = (
     <div
-      className={`relative z-10 mx-auto aspect-square w-full ${maxWidthClass} overflow-hidden rounded-[var(--radius-frame)] bg-black ring-1 ring-white/15 shadow-[0_20px_50px_rgba(0,0,0,0.65)]`}
+      className={`relative z-10 mx-auto aspect-square w-full ${maxWidthClass} overflow-hidden rounded-[var(--radius-frame)] bg-black ring-1 ring-white/15 shadow-[0_22px_54px_rgba(0,0,0,0.68)]`}
     >
       {safeVideoUrl ? (
         <video
+          ref={videoRef}
           key={moment.momentUid}
           src={safeVideoUrl}
           poster={safeThumbUrl ?? undefined}
@@ -163,23 +234,35 @@ function MomentMediaFrame({
           className="h-full w-full object-cover"
         />
       ) : safeImageUrl ? (
-        <img
-          src={safeImageUrl}
-          alt={getDisplayCaption(moment) || "Locket moment"}
-          onDoubleClick={onOpenLightbox}
-          className="h-full w-full object-cover"
-          loading="lazy"
-          decoding="async"
-          referrerPolicy="no-referrer"
-        />
+        <div onDoubleClick={onOpenLightbox ?? toggleZoom} className="h-full w-full overflow-hidden">
+          <SmartMediaImage
+            src={safeImageUrl}
+            alt={getDisplayCaption(moment) || "Locket moment"}
+            priority
+            className={`h-full w-full object-cover transition-transform duration-300 ease-out ${
+              zoomed ? "scale-[1.75] cursor-zoom-out" : "scale-100"
+            }`}
+          />
+        </div>
       ) : (
         <div className="flex h-full w-full items-center justify-center text-xs text-[var(--text-muted)]">
           Không có media
         </div>
       )}
 
+      {/* Floating Burst Emoji Feedback */}
+      {burstEmoji ? (
+        <div
+          key={`${moment.momentUid}-${burstEmoji}`}
+          aria-hidden="true"
+          className="locket-emoji-pop pointer-events-none absolute inset-0 z-30 flex items-center justify-center text-6xl drop-shadow-[0_12px_24px_rgba(0,0,0,0.65)]"
+        >
+          {burstEmoji}
+        </div>
+      ) : null}
+
       {/* Top author & control bar */}
-      <div className="absolute inset-x-3 top-3 flex items-center justify-between gap-2">
+      <div className="absolute inset-x-3 top-3 z-20 flex items-center justify-between gap-2">
         <div className="inline-flex min-w-0 items-center gap-2 rounded-full border border-white/15 bg-black/65 px-2.5 py-1 backdrop-blur-md">
           {safeAuthorAvatar ? (
             <img
@@ -211,9 +294,20 @@ function MomentMediaFrame({
               type="button"
               onClick={onToggleMute}
               aria-label={muted ? "Bật âm thanh" : "Tắt âm thanh"}
+              title={muted ? "Bật âm thanh (M)" : "Tắt âm thanh (M)"}
               className="flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white backdrop-blur-md transition hover:bg-black/85"
             >
               {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            </button>
+          ) : safeImageUrl && !onOpenLightbox ? (
+            <button
+              type="button"
+              onClick={toggleZoom}
+              aria-label={zoomed ? "Thu nhỏ ảnh" : "Phóng to chi tiết ảnh"}
+              title={zoomed ? "Thu nhỏ ảnh" : "Phóng to ảnh (1.75×)"}
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white backdrop-blur-md transition hover:border-[var(--accent-amber)] hover:text-[var(--accent-amber)]"
+            >
+              {zoomed ? <ZoomOut className="h-3.5 w-3.5" /> : <ZoomIn className="h-3.5 w-3.5" />}
             </button>
           ) : null}
 
@@ -222,7 +316,7 @@ function MomentMediaFrame({
               type="button"
               onClick={onOpenLightbox}
               aria-label="Phóng to ảnh hoặc video"
-              title="Phóng to toàn màn hình"
+              title="Mở rạp xem ảnh toàn màn hình"
               className="flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white backdrop-blur-md transition hover:border-[var(--accent-amber)] hover:text-[var(--accent-amber)]"
             >
               <Maximize2 className="h-3.5 w-3.5" />
@@ -232,7 +326,7 @@ function MomentMediaFrame({
       </div>
 
       {/* Bottom Caption / Overlay Pill */}
-      <div className="pointer-events-none absolute inset-x-3 bottom-4 flex justify-center">
+      <div className="pointer-events-none absolute inset-x-3 bottom-4 z-20 flex justify-center">
         <OverlayPill overlays={moment.overlays} caption={moment.caption} />
       </div>
 
@@ -242,7 +336,7 @@ function MomentMediaFrame({
         aria-label="Ảnh mới hơn"
         disabled={!canPrev}
         onClick={onPrev}
-        className="absolute left-2.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white backdrop-blur-md transition hover:scale-105 hover:bg-black/85 disabled:cursor-not-allowed disabled:opacity-25"
+        className="absolute left-2.5 top-1/2 z-20 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white backdrop-blur-md transition hover:scale-105 hover:bg-black/85 disabled:cursor-not-allowed disabled:opacity-25"
       >
         <ChevronLeft className="h-4 w-4" />
       </button>
@@ -251,7 +345,7 @@ function MomentMediaFrame({
         aria-label="Ảnh tiếp theo"
         disabled={!canNext}
         onClick={onNext}
-        className="absolute right-2.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white backdrop-blur-md transition hover:scale-105 hover:bg-black/85 disabled:cursor-not-allowed disabled:opacity-25"
+        className="absolute right-2.5 top-1/2 z-20 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white backdrop-blur-md transition hover:scale-105 hover:bg-black/85 disabled:cursor-not-allowed disabled:opacity-25"
       >
         <ChevronRight className="h-4 w-4" />
       </button>
@@ -263,21 +357,19 @@ function MomentMediaFrame({
   }
 
   return (
-    <div className="relative flex w-full items-center justify-center overflow-hidden rounded-2xl bg-[#070709] p-4 sm:p-5 lg:h-full">
+    <div className="relative flex w-full items-center justify-center overflow-hidden rounded-2xl bg-[#070709] p-3.5 sm:p-5 lg:h-full">
       {backdropUrl ? (
-        <img
+        <SmartMediaImage
           src={backdropUrl}
           alt=""
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-30 blur-3xl saturate-150"
-          loading="lazy"
-          decoding="async"
-          referrerPolicy="no-referrer"
+          showShimmer={false}
+          wrapperClassName="pointer-events-none !absolute inset-0"
+          className="h-full w-full scale-125 object-cover opacity-32 blur-3xl saturate-150"
         />
       ) : null}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_35%,rgba(7,7,9,0.72)_100%)]"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_32%,rgba(7,7,9,0.78)_100%)]"
       />
       {frame}
     </div>
@@ -644,24 +736,12 @@ function MomentDetailPanel({
             <span>{sendingReply ? "Đang gửi..." : "Gửi"}</span>
           </button>
         </form>
-      ) : (
-        <div className="space-y-1 border-t border-[var(--border-hairline)] pt-3 text-xs text-[var(--text-muted)]">
-          <div>
-            Khoảnh khắc của bạn · Locket không hỗ trợ sửa ảnh/chú thích sau khi đăng (có thể xem
-            lượt xem hoặc xóa ở phía trên).
-          </div>
-          <div>
-            Phím <span className="font-mono-code text-[var(--text-secondary)]">←</span> /{" "}
-            <span className="font-mono-code text-[var(--text-secondary)]">→</span> chuyển tin
-            {onCloseModal ? " · Esc để đóng" : " · Đúp chuột vào ảnh để phóng to"}
-          </div>
-        </div>
-      )}
+      ) : null}
     </div>
   );
 }
 
-export function FeedView({ initialFriendUid = null }: FeedViewProps) {
+export function FeedView({ initialFriendUid = null, isActive = true }: FeedViewProps) {
   const {
     client,
     uid,
@@ -677,6 +757,8 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
     loadMoreFeed,
     removeMomentLocally,
   } = useLocket();
+  const globalToast = useToast();
+  const isNoel = settings.appTheme === "noel";
 
   const [selectedFriendUid, setSelectedFriendUid] = useState<string | null>(initialFriendUid);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -686,19 +768,33 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
   const [sendingReply, setSendingReply] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
   const [viewsPanel, setViewsPanel] = useState<MomentViewsResult | null>(null);
   const [viewsLoading, setViewsLoading] = useState(false);
   const [reactedByMoment, setReactedByMoment] = useState<Record<string, string>>({});
+  const [burstEmoji, setBurstEmoji] = useState<string | null>(null);
+  const [stripEdges, setStripEdges] = useState({ left: false, right: false });
 
   const viewedUidsRef = useRef<Set<string>>(new Set());
   const gridScrollRef = useRef<HTMLDivElement | null>(null);
+  const filterStripRef = useRef<HTMLDivElement | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
-  const toastTimerRef = useRef<number | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const burstTimerRef = useRef<number | null>(null);
 
   const layoutMode: FeedLayoutMode = settings.feedLayout;
   const currentExhausted = isFeedExhausted(selectedFriendUid ?? undefined);
   const friendMap = useMemo(() => new Map(friends.map((f) => [f.uid, f.profile])), [friends]);
+
+  // Highlight friends who shared a moment within the last 24h
+  const recentAuthorUids = useMemo(() => {
+    const cutoff = Date.now() - RECENT_24H_MS;
+    const set = new Set<string>();
+    for (const m of moments) {
+      const ts = toValidDate(m.createdAt)?.getTime() ?? 0;
+      if (ts >= cutoff) set.add(m.userUid);
+    }
+    return set;
+  }, [moments]);
 
   useEffect(() => {
     setSelectedFriendUid(initialFriendUid);
@@ -708,8 +804,8 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
 
   useEffect(() => {
     return () => {
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
+      if (burstTimerRef.current !== null) {
+        window.clearTimeout(burstTimerRef.current);
       }
     };
   }, []);
@@ -801,33 +897,157 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
     selectedFriendUid,
   ]);
 
+  // Predictive adjacent-frame prefetching for 0ms arrow-key transitions
   useEffect(() => {
+    if (!isActive || filteredMoments.length === 0) return;
+    prefetchAdjacentMoments(filteredMoments, selectedIndex);
+  }, [isActive, filteredMoments, selectedIndex]);
+
+  const showToast = useCallback(
+    (msg: string, variant: "success" | "info" | "error" = "info") => {
+      globalToast.push(msg, variant, 2600);
+    },
+    [globalToast],
+  );
+
+  const triggerEmojiBurst = useCallback((emoji: string) => {
+    setBurstEmoji(emoji);
+    if (burstTimerRef.current !== null) {
+      window.clearTimeout(burstTimerRef.current);
+    }
+    burstTimerRef.current = window.setTimeout(() => {
+      setBurstEmoji(null);
+      burstTimerRef.current = null;
+    }, 1050);
+  }, []);
+
+  const handleReactTarget = useCallback(
+    async (targetMoment: MomentItem, emoji: string) => {
+      if (!client) return;
+      setReactedByMoment((prev) => ({ ...prev, [targetMoment.momentUid]: emoji }));
+      if (targetMoment.momentUid === activeMomentUid) {
+        triggerEmojiBurst(emoji);
+      }
+      try {
+        await client.moments.reactToMoment(targetMoment.momentUid, emoji);
+        showToast(`Đã thả ${emoji}`, "success");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Thả cảm xúc thất bại", "error");
+      }
+    },
+    [client, activeMomentUid, triggerEmojiBurst, showToast],
+  );
+
+  const handleSaveTarget = useCallback(
+    async (targetMoment: MomentItem) => {
+      const rawUrl = targetMoment.videoUrl ?? targetMoment.imageUrl ?? targetMoment.thumbnailUrl;
+      const url = sanitizeTrustedMediaUrl(rawUrl);
+      if (!url) {
+        showToast("Nguồn media không hợp lệ hoặc ngoài danh sách tin cậy.", "error");
+        return;
+      }
+      const ext = targetMoment.videoUrl ? "mp4" : "webp";
+      try {
+        const ok = await saveMediaToDisk(url, `locket_${targetMoment.momentUid}.${ext}`);
+        if (ok) showToast("Đã lưu media về máy!", "success");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Lưu media thất bại", "error");
+      }
+    },
+    [showToast],
+  );
+
+  useEffect(() => {
+    if (!isActive) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && lightboxOpen) {
         setLightboxOpen(false);
         return;
       }
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
       if (e.key === "ArrowRight") {
         setSelectedIndex((i) => Math.min(filteredMoments.length - 1, i + 1));
       } else if (e.key === "ArrowLeft") {
         setSelectedIndex((i) => Math.max(0, i - 1));
+      } else if (e.key === " " && activeMoment?.videoUrl && videoRef.current) {
+        e.preventDefault();
+        if (videoRef.current.paused) {
+          void videoRef.current.play().catch(() => undefined);
+        } else {
+          videoRef.current.pause();
+        }
+      } else if ((e.key === "m" || e.key === "M") && activeMoment?.videoUrl) {
+        e.preventDefault();
+        setMuted((m) => !m);
+      } else if ((e.key === "s" || e.key === "S") && activeMoment) {
+        e.preventDefault();
+        void handleSaveTarget(activeMoment);
+      } else if (e.key >= "1" && e.key <= "5" && activeMoment) {
+        const emoji = OFFICIAL_REACTION_EMOJIS[Number(e.key) - 1];
+        if (emoji) {
+          e.preventDefault();
+          void handleReactTarget(activeMoment, emoji);
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [filteredMoments.length, lightboxOpen]);
+  }, [
+    isActive,
+    filteredMoments.length,
+    lightboxOpen,
+    activeMoment,
+    handleReactTarget,
+    handleSaveTarget,
+  ]);
 
-  function showToast(msg: string) {
-    setToast(msg);
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    toastTimerRef.current = window.setTimeout(() => {
-      setToast(null);
-      toastTimerRef.current = null;
-    }, 2600);
+  const updateFilterScrollEdges = useCallback(() => {
+    const el = filterStripRef.current;
+    if (!el) return;
+    const left = el.scrollLeft > 4;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+    setStripEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
+
+  useEffect(() => {
+    const el = filterStripRef.current;
+    if (!el || !isActive) return;
+    const raf = window.requestAnimationFrame(updateFilterScrollEdges);
+    const ro =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(updateFilterScrollEdges) : null;
+    ro?.observe(el);
+    const mo =
+      typeof MutationObserver !== "undefined"
+        ? new MutationObserver(updateFilterScrollEdges)
+        : null;
+    mo?.observe(el, { childList: true });
+    window.addEventListener("resize", updateFilterScrollEdges);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      ro?.disconnect();
+      mo?.disconnect();
+      window.removeEventListener("resize", updateFilterScrollEdges);
+    };
+  }, [updateFilterScrollEdges, isActive]);
+
+  function scrollFilterBy(delta: number) {
+    filterStripRef.current?.scrollBy({ left: delta, behavior: "smooth" });
+  }
+
+  function handleFilterWheel(e: WheelEvent<HTMLDivElement>) {
+    if (!filterStripRef.current || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    filterStripRef.current.scrollLeft += e.deltaY;
   }
 
   async function handleFilterFriend(friendUid: string | null) {
@@ -851,15 +1071,23 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
     [layoutMode],
   );
 
+  const handleQuickHeart = useCallback(
+    (m: MomentItem) => {
+      void handleReactTarget(m, "❤️");
+    },
+    [handleReactTarget],
+  );
+
+  const handleQuickSave = useCallback(
+    (m: MomentItem) => {
+      void handleSaveTarget(m);
+    },
+    [handleSaveTarget],
+  );
+
   async function handleReact(emoji: string) {
-    if (!client || !activeMoment) return;
-    setReactedByMoment((prev) => ({ ...prev, [activeMoment.momentUid]: emoji }));
-    try {
-      await client.moments.reactToMoment(activeMoment.momentUid, emoji);
-      showToast(`Đã thả ${emoji}`);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "Thả cảm xúc thất bại");
-    }
+    if (!activeMoment) return;
+    await handleReactTarget(activeMoment, emoji);
   }
 
   async function handleQuickReply(e: FormEvent) {
@@ -873,9 +1101,9 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
         text: replyText.trim(),
       });
       setReplyText("");
-      showToast("Đã gửi tin nhắn trả lời!");
+      showToast("Đã gửi tin nhắn trả lời!", "success");
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Gửi tin nhắn thất bại");
+      showToast(err instanceof Error ? err.message : "Gửi tin nhắn thất bại", "error");
     } finally {
       setSendingReply(false);
     }
@@ -889,9 +1117,9 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
         momentUid: activeMoment.momentUid,
       });
       setShareOpen(false);
-      showToast(`Đã chia sẻ Locket tới ${friendName}!`);
+      showToast(`Đã chia sẻ Locket tới ${friendName}!`, "success");
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Chia sẻ thất bại");
+      showToast(err instanceof Error ? err.message : "Chia sẻ thất bại", "error");
     }
   }
 
@@ -902,7 +1130,7 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
       const data = await client.moments.getMomentViews(activeMoment.momentUid);
       setViewsPanel(data);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Không thể tải lượt xem");
+      showToast(err instanceof Error ? err.message : "Không thể tải lượt xem", "error");
     } finally {
       setViewsLoading(false);
     }
@@ -910,19 +1138,7 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
 
   async function handleSaveMedia() {
     if (!activeMoment) return;
-    const rawUrl = activeMoment.videoUrl ?? activeMoment.imageUrl ?? activeMoment.thumbnailUrl;
-    const url = sanitizeTrustedMediaUrl(rawUrl);
-    if (!url) {
-      showToast("Nguồn media không hợp lệ hoặc ngoài danh sách tin cậy.");
-      return;
-    }
-    const ext = activeMoment.videoUrl ? "mp4" : "webp";
-    try {
-      const ok = await saveMediaToDisk(url, `locket_${activeMoment.momentUid}.${ext}`);
-      if (ok) showToast("Đã lưu media về máy!");
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "Lưu media thất bại");
-    }
+    await handleSaveTarget(activeMoment);
   }
 
   async function handleDeleteMoment() {
@@ -932,9 +1148,9 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
       await removeMomentLocally(activeMoment.momentUid);
       setConfirmDelete(false);
       setLightboxOpen(false);
-      showToast("Đã xóa khoảnh khắc.");
+      showToast("Đã xóa khoảnh khắc.", "success");
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Xóa thất bại");
+      showToast(err instanceof Error ? err.message : "Xóa thất bại", "error");
     }
   }
 
@@ -982,142 +1198,276 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
       : undefined;
 
   return (
-    <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-3 p-4 md:h-full md:min-h-0 md:p-5">
-      {/* Top Toolbar: Friend Filter Strip Only (Layout Switching Lives in Settings) */}
-      <div className="flex shrink-0 items-center">
-        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pb-1">
+    <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-3 px-4 pb-4 pt-1 md:h-full md:min-h-0 md:px-5 md:pb-5 md:pt-1.5">
+      {/* Borderless Story-Avatar Friend Filter Rail with Smooth Edge Fades */}
+      <div className="group/rail relative flex shrink-0 items-center">
+        <div
+          ref={filterStripRef}
+          onWheel={handleFilterWheel}
+          onScroll={updateFilterScrollEdges}
+          className="kf-no-scrollbar flex min-w-0 flex-1 items-start gap-2.5 overflow-x-auto px-1 py-1.5"
+        >
+          {/* All Friends */}
           <button
             type="button"
             onClick={() => void handleFilterFriend(null)}
-            className={`shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition tabular-nums ${
-              selectedFriendUid === null
-                ? "border-[var(--border-amber)] bg-[var(--accent-amber)] text-[var(--accent-ink)]"
-                : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-            }`}
+            className="group flex w-[60px] shrink-0 flex-col items-center gap-1.5 text-center"
           >
-            Tất cả ({friends.length})
+            <span className="relative flex h-11 w-11 items-center justify-center rounded-full transition-transform duration-150 group-hover:scale-105">
+              <span
+                className={`flex h-full w-full items-center justify-center rounded-full transition ${
+                  selectedFriendUid === null
+                    ? "bg-[var(--accent-amber)] text-[var(--accent-ink)] ring-2 ring-[var(--accent-amber)] ring-offset-2 ring-offset-[var(--bg-canvas)] shadow-[0_6px_18px_rgba(255,184,0,0.22)]"
+                    : "bg-[var(--bg-elevated)] text-[var(--text-secondary)] ring-1 ring-white/12 ring-offset-2 ring-offset-[var(--bg-canvas)] group-hover:text-[var(--text-primary)] group-hover:ring-white/30"
+                }`}
+              >
+                <Users className="h-[18px] w-[18px]" />
+              </span>
+              {friends.length > 0 ? (
+                <span className="absolute -bottom-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full border border-[var(--bg-canvas)] bg-[var(--bg-panel)] px-1 font-mono-code text-[9px] font-bold text-[var(--text-primary)] tabular-nums">
+                  {friends.length}
+                </span>
+              ) : null}
+            </span>
+            <span
+              className={`w-full truncate text-[11px] leading-tight transition ${
+                selectedFriendUid === null
+                  ? "font-bold text-[var(--accent-amber)]"
+                  : "font-medium text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]"
+              }`}
+            >
+              Tất cả
+            </span>
           </button>
 
+          {/* Self */}
           {uid
             ? (() => {
+                const active = selectedFriendUid === uid;
                 const safeSelfAvatar = sanitizeTrustedMediaUrl(profile?.profilePictureUrl);
                 return (
                   <button
                     type="button"
                     onClick={() => void handleFilterFriend(uid)}
-                    className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
-                      selectedFriendUid === uid
-                        ? "border-[var(--border-amber)] bg-[var(--accent-amber-soft)] text-[var(--accent-amber)]"
-                        : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-                    }`}
+                    className="group flex w-[60px] shrink-0 flex-col items-center gap-1.5 text-center"
                   >
-                    {safeSelfAvatar ? (
-                      <img
-                        src={safeSelfAvatar}
-                        alt={profile?.displayName ?? "Của tôi"}
-                        className="h-5 w-5 rounded-full object-cover"
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                      />
-                    ) : (
-                      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--accent-amber-soft)] text-xs font-bold text-[var(--accent-amber)]">
-                        {(profile?.displayName ?? "T").slice(0, 1).toUpperCase()}
-                      </span>
-                    )}
-                    <span>Của tôi</span>
+                    <span
+                      className={`flex h-11 w-11 items-center justify-center overflow-hidden rounded-full transition duration-150 group-hover:scale-105 ${
+                        active
+                          ? "ring-2 ring-[var(--accent-amber)] ring-offset-2 ring-offset-[var(--bg-canvas)]"
+                          : "ring-1 ring-white/14 ring-offset-2 ring-offset-[var(--bg-canvas)] group-hover:ring-white/35"
+                      }`}
+                    >
+                      {safeSelfAvatar ? (
+                        <img
+                          src={safeSelfAvatar}
+                          alt={profile?.displayName ?? "Của tôi"}
+                          className="h-full w-full object-cover"
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                        />
+                      ) : (
+                        <span className="flex h-full w-full items-center justify-center bg-[var(--accent-amber-soft)] text-sm font-bold text-[var(--accent-amber)]">
+                          {(profile?.displayName ?? "T").slice(0, 1).toUpperCase()}
+                        </span>
+                      )}
+                    </span>
+                    <span
+                      className={`w-full truncate text-[11px] leading-tight transition ${
+                        active
+                          ? "font-bold text-[var(--accent-amber)]"
+                          : "font-medium text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      Của tôi
+                    </span>
                   </button>
                 );
               })()
             : null}
 
+          {/* Friends */}
           {friends.map((f) => {
             const active = selectedFriendUid === f.uid;
+            const hasRecent = recentAuthorUids.has(f.uid);
             const safeFriendAvatar = sanitizeTrustedMediaUrl(f.profile?.profilePictureUrl);
+            const displayName = f.profile?.displayName ?? f.uid.slice(0, 6);
             return (
               <button
                 key={f.uid}
                 type="button"
                 onClick={() => void handleFilterFriend(f.uid)}
-                className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
-                  active
-                    ? "border-[var(--border-amber)] bg-[var(--accent-amber-soft)] text-[var(--accent-amber)]"
-                    : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-                }`}
+                className="group flex w-[60px] shrink-0 flex-col items-center gap-1.5 text-center"
               >
-                {safeFriendAvatar ? (
-                  <img
-                    src={safeFriendAvatar}
-                    alt={f.profile?.displayName ?? f.uid.slice(0, 6)}
-                    className="h-5 w-5 rounded-full object-cover"
-                    loading="lazy"
-                    decoding="async"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--bg-elevated)] text-xs font-bold">
-                    {(f.profile?.displayName ?? "?").slice(0, 1).toUpperCase()}
-                  </span>
-                )}
-                <span>{f.profile?.displayName ?? f.uid.slice(0, 6)}</span>
+                <span
+                  className={`flex h-11 w-11 items-center justify-center overflow-hidden rounded-full transition duration-150 group-hover:scale-105 ${
+                    active
+                      ? "ring-2 ring-[var(--accent-amber)] ring-offset-2 ring-offset-[var(--bg-canvas)]"
+                      : hasRecent
+                        ? "ring-[1.5px] ring-[var(--accent-amber)]/85 ring-offset-2 ring-offset-[var(--bg-canvas)]"
+                        : "ring-1 ring-white/12 ring-offset-2 ring-offset-[var(--bg-canvas)] group-hover:ring-white/30"
+                  }`}
+                >
+                  {safeFriendAvatar ? (
+                    <img
+                      src={safeFriendAvatar}
+                      alt={displayName}
+                      className="h-full w-full object-cover"
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <span className="flex h-full w-full items-center justify-center bg-[var(--bg-elevated)] text-sm font-bold text-[var(--text-primary)]">
+                      {displayName.slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
+                </span>
+                <span
+                  className={`w-full truncate text-[11px] leading-tight transition ${
+                    active
+                      ? "font-bold text-[var(--accent-amber)]"
+                      : hasRecent
+                        ? "font-medium text-[var(--text-primary)]"
+                        : "font-medium text-[var(--text-muted)] group-hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {displayName}
+                </span>
               </button>
             );
           })}
         </div>
+
+        {/* Left Edge Fade + Scroll Button (dead-center on 44px avatars: py-1.5 + 22px = 28px) */}
+        {stripEdges.left ? (
+          <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-14 bg-gradient-to-r from-[var(--bg-canvas)] via-[var(--bg-canvas)]/80 to-transparent">
+            <button
+              type="button"
+              onClick={() => scrollFilterBy(-320)}
+              aria-label="Cuộn danh sách bạn bè sang trái"
+              className="pointer-events-auto absolute left-0.5 top-[28px] flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-[var(--bg-floating)]/95 text-[var(--text-primary)] opacity-85 shadow-lg backdrop-blur-md transition hover:scale-105 hover:border-[var(--border-amber)] hover:text-[var(--accent-amber)] hover:opacity-100"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+          </div>
+        ) : null}
+
+        {/* Right Edge Fade + Scroll Button (dead-center on 44px avatars: py-1.5 + 22px = 28px) */}
+        {stripEdges.right ? (
+          <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-16 bg-gradient-to-l from-[var(--bg-canvas)] via-[var(--bg-canvas)]/85 to-transparent">
+            <button
+              type="button"
+              onClick={() => scrollFilterBy(320)}
+              aria-label="Cuộn danh sách bạn bè sang phải"
+              className="pointer-events-auto absolute right-0.5 top-[28px] flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-[var(--bg-floating)]/95 text-[var(--text-primary)] opacity-90 shadow-lg backdrop-blur-md transition hover:scale-105 hover:border-[var(--border-amber)] hover:text-[var(--accent-amber)] hover:opacity-100"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        ) : null}
       </div>
 
-      {/* Empty / Loading State */}
+      {/* Empty / Shimmer Loading State */}
       {filteredMoments.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center rounded-[var(--radius-card)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-12 text-center text-sm text-[var(--text-secondary)]">
-          {feedLoading ? "Đang tải khoảnh khắc..." : "Chưa có khoảnh khắc nào trong bộ lọc này."}
-        </div>
-      ) : layoutMode === "split" ? (
-        /* Split layout: infinite grid + pinned detail panel */
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_390px] xl:grid-cols-[minmax(0,1fr)_420px]">
-          <div ref={gridScrollRef} className="min-w-0 pr-1 md:min-h-0 md:overflow-y-auto">
-            <div className="mb-2.5 flex items-center justify-between text-xs text-[var(--text-secondary)]">
-              <span className="font-semibold tabular-nums">
-                Lịch sử khoảnh khắc ({filteredMoments.length})
-              </span>
-              {!currentExhausted ? (
-                <button
-                  type="button"
-                  onClick={() => void loadMoreFeed(selectedFriendUid ?? undefined)}
-                  disabled={feedLoadingMore}
-                  className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1 font-semibold text-[var(--text-primary)] transition hover:border-[var(--border-amber)] disabled:cursor-not-allowed disabled:text-[var(--text-muted)]"
-                >
-                  {feedLoadingMore ? "Đang tải..." : "Tải thêm 30 tin"}
-                </button>
+        feedLoading ? (
+          <div className="grid flex-1 grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+            {SKELETON_KEYS.map((skKey) => (
+              <div
+                key={skKey}
+                aria-hidden="true"
+                className="kf-shimmer aspect-square rounded-2xl border border-[var(--border-hairline)]"
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="relative flex flex-1">
+            {isNoel ? (
+              <NoelCardSnowDrift insetClass="inset-x-6 w-[calc(100%-48px)]" opacity={0.86} />
+            ) : null}
+            <div className="kf-surface relative flex flex-1 flex-col items-center justify-center gap-2 overflow-hidden rounded-[var(--radius-card)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-12 text-center">
+              {isNoel ? <NoelCornerFrost /> : null}
+              {isNoel ? (
+                <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-2xl border border-[rgba(224,240,255,0.2)] bg-[var(--bg-panel)] text-[#d8ecff]">
+                  <NoelSnowflakeMark className="h-4 w-4" />
+                </div>
               ) : null}
+              <div className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                Chưa có khoảnh khắc nào trong bộ lọc này
+              </div>
+              <p className="text-xs text-[var(--text-muted)]">
+                Chọn người bạn khác ở thanh phía trên hoặc bấm Đồng bộ để tải thêm lịch sử.
+              </p>
             </div>
+          </div>
+        )
+      ) : layoutMode === "split" ? (
+        /* Split layout: date-grouped contact sheet + pinned Obsidian inspector */
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_396px] xl:grid-cols-[minmax(0,1fr)_428px]">
+          <div
+            ref={gridScrollRef}
+            className="kf-no-scrollbar min-w-0 space-y-5 md:min-h-0 md:overflow-y-auto"
+          >
+            {groupedSections.map((section) => (
+              <section key={section.label} className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-1 items-center gap-2">
+                    {isNoel ? (
+                      <NoelSnowflakeMark className="h-3 w-3 shrink-0 text-[#cfe4fc]/70" />
+                    ) : null}
+                    <h2 className="font-display text-xs font-bold text-[var(--text-primary)]">
+                      {section.label}
+                    </h2>
+                    <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
+                      {section.items.length}
+                    </span>
+                    {isNoel ? (
+                      <span
+                        aria-hidden="true"
+                        className="ml-1 h-px flex-1 bg-gradient-to-r from-[rgba(224,240,255,0.16)] to-transparent"
+                      />
+                    ) : null}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+                  {section.items.map((m) => {
+                    const idx = indexByUid.get(m.momentUid) ?? 0;
+                    return (
+                      <MomentGridCard
+                        key={m.momentUid}
+                        moment={m}
+                        index={idx}
+                        active={idx === selectedIndex}
+                        onSelect={handleSelectTile}
+                        onQuickHeart={handleQuickHeart}
+                        onQuickSave={handleQuickSave}
+                      />
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
 
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
-              {filteredMoments.map((m, idx) => (
-                <MomentGridCard
-                  key={m.momentUid}
-                  moment={m}
-                  index={idx}
-                  active={idx === selectedIndex}
-                  onSelect={handleSelectTile}
-                />
-              ))}
-              {feedLoadingMore
-                ? SKELETON_KEYS.map((skKey) => (
-                    <div
-                      key={skKey}
-                      aria-hidden="true"
-                      className="aspect-square animate-pulse rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]"
-                    />
-                  ))
-                : null}
-            </div>
+            {feedLoadingMore ? (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+                {SKELETON_KEYS.slice(0, 6).map((skKey) => (
+                  <div
+                    key={skKey}
+                    aria-hidden="true"
+                    className="kf-shimmer aspect-square rounded-2xl border border-[var(--border-hairline)]"
+                  />
+                ))}
+              </div>
+            ) : null}
             {sentinelFooter}
           </div>
 
-          {/* Right Pinned Inspector */}
+          {/* Right Pinned Inspector with Ambient Backlit Glow */}
           {activeMoment ? (
-            <aside className="hidden min-h-0 min-w-0 flex-col overflow-y-auto rounded-[var(--radius-card)] border border-[var(--border-hairline)] bg-[var(--bg-panel)] p-4 shadow-xl lg:flex">
-              <div className="flex flex-1 flex-col gap-4">
+            <aside className="kf-surface relative hidden min-h-0 min-w-0 flex-col overflow-y-auto rounded-[var(--radius-card)] border border-[var(--border-hairline)] bg-[var(--bg-panel)] p-4 lg:flex">
+              {isNoel ? <NoelCornerFrost /> : null}
+              <div className="relative z-10 flex flex-1 flex-col gap-4">
                 <MomentMediaFrame
                   moment={activeMoment}
                   muted={muted}
@@ -1129,7 +1479,10 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
                     setSelectedIndex((i) => Math.min(filteredMoments.length - 1, i + 1))
                   }
                   onOpenLightbox={() => setLightboxOpen(true)}
-                  maxWidthClass="max-w-[330px]"
+                  maxWidthClass="max-w-[336px]"
+                  showAmbientBackdrop
+                  burstEmoji={burstEmoji}
+                  videoRef={videoRef}
                   {...(positionLabel ? { positionLabel } : {})}
                 />
 
@@ -1155,7 +1508,7 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
                   shareOpen={shareOpen}
                   onToggleShare={() => setShareOpen((s) => !s)}
                   onShareToFriend={(fUid, fName) => void handleShareToFriend(fUid, fName)}
-                  toast={toast}
+                  toast={null}
                   compact
                 />
               </div>
@@ -1166,14 +1519,26 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
         /* Full-width date-grouped gallery + lightbox viewer */
         <div
           ref={gridScrollRef}
-          className="min-w-0 flex-1 space-y-5 pr-1 md:min-h-0 md:overflow-y-auto"
+          className="kf-no-scrollbar min-w-0 flex-1 space-y-5 md:min-h-0 md:overflow-y-auto"
         >
           {groupedSections.map((section) => (
             <section key={section.label} className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <h2 className="font-display text-xs font-bold uppercase tracking-wider text-[var(--accent-amber)] tabular-nums">
-                  {section.label} ({section.items.length})
+              <div className="flex items-center gap-2">
+                {isNoel ? (
+                  <NoelSnowflakeMark className="h-3 w-3 shrink-0 text-[#cfe4fc]/70" />
+                ) : null}
+                <h2 className="font-display text-xs font-bold text-[var(--text-primary)]">
+                  {section.label}
                 </h2>
+                <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono-code text-[10px] text-[var(--text-muted)] tabular-nums">
+                  {section.items.length}
+                </span>
+                {isNoel ? (
+                  <span
+                    aria-hidden="true"
+                    className="ml-1 h-px flex-1 bg-gradient-to-r from-[rgba(224,240,255,0.16)] to-transparent"
+                  />
+                ) : null}
               </div>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-6">
                 {section.items.map((m) => {
@@ -1185,6 +1550,8 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
                       index={idx}
                       active={idx === selectedIndex}
                       onSelect={handleSelectTile}
+                      onQuickHeart={handleQuickHeart}
+                      onQuickSave={handleQuickSave}
                     />
                   );
                 })}
@@ -1194,11 +1561,11 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
 
           {feedLoadingMore ? (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 2xl:grid-cols-6">
-              {SKELETON_KEYS.map((skKey) => (
+              {SKELETON_KEYS.slice(0, 6).map((skKey) => (
                 <div
                   key={skKey}
                   aria-hidden="true"
-                  className="aspect-square animate-pulse rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+                  className="kf-shimmer aspect-square rounded-2xl border border-[var(--border-hairline)]"
                 />
               ))}
             </div>
@@ -1208,64 +1575,118 @@ export function FeedView({ initialFriendUid = null }: FeedViewProps) {
         </div>
       )}
 
-      {/* Commercial Frosted Lightbox Modal */}
+      {/* Leica Lightbox 2.0 Modal with Ambient Glow & Bottom Filmstrip Scrubber */}
       {lightboxOpen && activeMoment ? (
         <dialog
           open
           aria-label="Xem chi tiết Locket"
-          className="fixed inset-0 z-50 m-0 flex h-full max-h-none w-full max-w-none items-center justify-center border-0 bg-transparent p-3 sm:p-6"
+          className="fixed inset-0 z-50 m-0 flex h-full max-h-none w-full max-w-none flex-col items-center justify-center gap-3 border-0 bg-transparent p-3 sm:p-6"
         >
           <button
             type="button"
             aria-label="Đóng nền cửa sổ xem ảnh"
             onClick={() => setLightboxOpen(false)}
-            className="fixed inset-0 bg-black/82 backdrop-blur-md"
+            className="fixed inset-0 bg-black/84 backdrop-blur-md"
           />
 
-          <div className="locket-modal-in relative z-10 grid max-h-[92vh] w-full max-w-[920px] grid-cols-1 overflow-y-auto rounded-3xl border border-white/15 bg-[var(--bg-panel)] shadow-[0_32px_90px_rgba(0,0,0,0.78)] lg:grid-cols-[440px_minmax(0,1fr)] lg:overflow-hidden">
-            <div className="flex min-w-0 items-center justify-center border-b border-[var(--border-hairline)] lg:border-b-0 lg:border-r">
-              <MomentMediaFrame
-                moment={activeMoment}
-                muted={muted}
-                onToggleMute={() => setMuted((m) => !m)}
-                canPrev={selectedIndex > 0}
-                canNext={selectedIndex < filteredMoments.length - 1}
-                onPrev={() => setSelectedIndex((i) => Math.max(0, i - 1))}
-                onNext={() => setSelectedIndex((i) => Math.min(filteredMoments.length - 1, i + 1))}
-                maxWidthClass="max-w-[392px]"
-                showAmbientBackdrop
-                {...(positionLabel ? { positionLabel } : {})}
-              />
-            </div>
+          <div className="locket-modal-in relative z-10 w-full max-w-[940px]">
+            {isNoel ? (
+              <NoelCardSnowDrift insetClass="inset-x-6 w-[calc(100%-48px)]" opacity={0.92} />
+            ) : null}
+            <div className="kf-floating relative grid max-h-[82vh] w-full grid-cols-1 overflow-y-auto rounded-3xl border border-white/15 bg-[var(--bg-panel)] lg:grid-cols-[460px_minmax(0,1fr)] lg:overflow-hidden">
+              {isNoel ? <NoelCornerFrost /> : null}
+              <div className="relative z-10 flex min-w-0 items-center justify-center border-b border-[var(--border-hairline)] lg:border-b-0 lg:border-r">
+                <MomentMediaFrame
+                  moment={activeMoment}
+                  muted={muted}
+                  onToggleMute={() => setMuted((m) => !m)}
+                  canPrev={selectedIndex > 0}
+                  canNext={selectedIndex < filteredMoments.length - 1}
+                  onPrev={() => setSelectedIndex((i) => Math.max(0, i - 1))}
+                  onNext={() =>
+                    setSelectedIndex((i) => Math.min(filteredMoments.length - 1, i + 1))
+                  }
+                  maxWidthClass="max-w-[404px]"
+                  showAmbientBackdrop
+                  burstEmoji={burstEmoji}
+                  videoRef={videoRef}
+                  {...(positionLabel ? { positionLabel } : {})}
+                />
+              </div>
 
-            <div className="flex min-w-0 flex-col overflow-y-auto p-5 lg:p-6">
-              <MomentDetailPanel
-                moment={activeMoment}
-                isOwnMoment={isOwnMoment}
-                friends={friends}
-                friendMap={friendMap}
-                viewsPanel={viewsPanel}
-                viewsLoading={viewsLoading}
-                replyText={replyText}
-                sendingReply={sendingReply}
-                lastReactedEmoji={reactedByMoment[activeMoment.momentUid] ?? null}
-                onReplyTextChange={setReplyText}
-                onSubmitReply={(e) => void handleQuickReply(e)}
-                onReact={(emoji) => void handleReact(emoji)}
-                onSaveMedia={() => void handleSaveMedia()}
-                onLoadViews={() => void handleLoadViews()}
-                onDeleteMoment={() => void handleDeleteMoment()}
-                confirmDelete={confirmDelete}
-                onRequestDelete={() => setConfirmDelete(true)}
-                onCancelDelete={() => setConfirmDelete(false)}
-                shareOpen={shareOpen}
-                onToggleShare={() => setShareOpen((s) => !s)}
-                onShareToFriend={(fUid, fName) => void handleShareToFriend(fUid, fName)}
-                onCloseModal={() => setLightboxOpen(false)}
-                toast={toast}
-              />
+              <div className="relative z-10 flex min-w-0 flex-col overflow-y-auto p-5 lg:p-6">
+                <MomentDetailPanel
+                  moment={activeMoment}
+                  isOwnMoment={isOwnMoment}
+                  friends={friends}
+                  friendMap={friendMap}
+                  viewsPanel={viewsPanel}
+                  viewsLoading={viewsLoading}
+                  replyText={replyText}
+                  sendingReply={sendingReply}
+                  lastReactedEmoji={reactedByMoment[activeMoment.momentUid] ?? null}
+                  onReplyTextChange={setReplyText}
+                  onSubmitReply={(e) => void handleQuickReply(e)}
+                  onReact={(emoji) => void handleReact(emoji)}
+                  onSaveMedia={() => void handleSaveMedia()}
+                  onLoadViews={() => void handleLoadViews()}
+                  onDeleteMoment={() => void handleDeleteMoment()}
+                  confirmDelete={confirmDelete}
+                  onRequestDelete={() => setConfirmDelete(true)}
+                  onCancelDelete={() => setConfirmDelete(false)}
+                  shareOpen={shareOpen}
+                  onToggleShare={() => setShareOpen((s) => !s)}
+                  onShareToFriend={(fUid, fName) => void handleShareToFriend(fUid, fName)}
+                  onCloseModal={() => setLightboxOpen(false)}
+                  toast={null}
+                />
+              </div>
             </div>
           </div>
+
+          {/* Filmstrip Thumbnail Scrubber */}
+          {filteredMoments.length > 1 ? (
+            <div
+              className={`locket-modal-in relative z-10 flex max-w-[940px] items-center gap-1.5 overflow-x-auto rounded-2xl border px-3 py-2 backdrop-blur-xl kf-no-scrollbar ${
+                isNoel
+                  ? "border-[rgba(224,240,255,0.2)] bg-[#0c1614]/82"
+                  : "border-white/12 bg-black/75"
+              }`}
+            >
+              {filteredMoments
+                .slice(
+                  Math.max(0, selectedIndex - 8),
+                  Math.min(filteredMoments.length, selectedIndex + 9),
+                )
+                .map((m) => {
+                  const idx = indexByUid.get(m.momentUid) ?? 0;
+                  const isCur = idx === selectedIndex;
+                  const thumb = sanitizeTrustedMediaUrl(m.thumbnailUrl ?? m.imageUrl);
+                  return (
+                    <button
+                      key={m.momentUid}
+                      type="button"
+                      onClick={() => setSelectedIndex(idx)}
+                      aria-label={`Chuyển đến khoảnh khắc ${idx + 1}`}
+                      className={`relative h-11 w-11 shrink-0 overflow-hidden rounded-xl border transition ${
+                        isCur
+                          ? "scale-105 border-[var(--accent-amber)] ring-2 ring-[var(--accent-amber)]/50"
+                          : "border-white/10 opacity-60 hover:opacity-100"
+                      }`}
+                    >
+                      {thumb ? (
+                        <SmartMediaImage
+                          src={thumb}
+                          alt=""
+                          showShimmer={false}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : null}
+                    </button>
+                  );
+                })}
+            </div>
+          ) : null}
         </dialog>
       ) : null}
     </div>

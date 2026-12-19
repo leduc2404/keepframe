@@ -1,4 +1,4 @@
-import type { MomentOverlay } from "@keepframe/core";
+import { type MomentOverlay, parseReviewOverlay, sanitizeCaptionText } from "@keepframe/core";
 import {
   Clock,
   Cloud,
@@ -34,17 +34,23 @@ interface RawOverlayPayload {
   artist?: string;
   rating?: number;
   temperature?: number | string;
+  colors?: unknown;
+  palette?: unknown;
 }
 
 interface RawOverlayData {
+  type?: string;
   text?: string;
   text_color?: string;
+  colors?: unknown;
   icon?: RawOverlayIcon;
   background?: { colors?: string[] };
   payload?: RawOverlayPayload;
 }
 
 const SF_SYMBOL_RE = /^[a-z0-9_]+(?:\.[a-z0-9_]+)+$/i;
+const REVIEW_STAR_KEYS = ["star-1", "star-2", "star-3", "star-4", "star-5"] as const;
+const SWATCH_KEYS = ["sw-0", "sw-1", "sw-2", "sw-3", "sw-4", "sw-5"] as const;
 
 function resolveSfSymbolIcon(symbolRaw: string, compact: boolean): ReactNode {
   const s = symbolRaw.toLowerCase();
@@ -95,10 +101,6 @@ function resolveSfSymbolIcon(symbolRaw: string, compact: boolean): ReactNode {
   return null;
 }
 
-function stripLeadingSymbolFromText(input: string): string {
-  return input.replace(/^[a-z0-9_]+(?:\.[a-z0-9_]+)+\s+/i, "").trim();
-}
-
 function renderOverlayLeadingIcon(icon: RawOverlayIcon | undefined, compact: boolean): ReactNode {
   const data = icon?.data?.trim();
   if (!data) return null;
@@ -130,33 +132,26 @@ function renderOverlayLeadingIcon(icon: RawOverlayIcon | undefined, compact: boo
   );
 }
 
+function extractPaletteSwatches(rawData: RawOverlayData): string[] {
+  const sources = [
+    rawData.payload?.colors,
+    rawData.payload?.palette,
+    rawData.colors,
+    rawData.background?.colors,
+  ];
+  for (const src of sources) {
+    if (!Array.isArray(src)) continue;
+    const valid = src.map((c) => sanitizeSafeCssColor(c)).filter((c): c is string => c !== null);
+    if (valid.length >= 2) {
+      return valid.slice(0, 6);
+    }
+  }
+  return [];
+}
+
 export function OverlayPill({ overlays, caption, compact = false }: OverlayPillProps) {
-  const first = overlays?.[0];
+  const first = overlays?.find((ov) => ov.overlayType === "caption") ?? overlays?.[0];
   const rawData = (first?.raw?.data ?? {}) as RawOverlayData;
-
-  const payload = rawData.payload;
-  const musicText =
-    first?.overlayId === "caption:music" && payload?.song_title
-      ? payload.artist
-        ? `${payload.song_title} — ${payload.artist}`
-        : payload.song_title
-      : "";
-  const reviewPrefix =
-    first?.overlayId === "caption:review" &&
-    typeof payload?.rating === "number" &&
-    payload.rating > 0
-      ? `${"★".repeat(Math.min(5, Math.max(1, Math.round(payload.rating))))} `
-      : "";
-
-  const candidateText =
-    rawData.text ||
-    first?.text ||
-    musicText ||
-    (first?.altText ? stripLeadingSymbolFromText(first.altText) : "") ||
-    (caption ? stripLeadingSymbolFromText(caption) : "");
-
-  const displayText = `${reviewPrefix}${candidateText}`.trim();
-  if (!displayText) return null;
 
   const safeColors = Array.isArray(rawData.background?.colors)
     ? rawData.background.colors
@@ -171,6 +166,99 @@ export function OverlayPill({ overlays, caption, compact = false }: OverlayPillP
       : safeColors.length === 1
         ? safeColors[0]
         : "rgba(12, 12, 16, 0.78)";
+
+  // 1. Dedicated Review Overlay (exact 5-star visual with zero duplicate "★5" tokens)
+  const parsedReview = parseReviewOverlay(first, caption);
+  if (parsedReview) {
+    return (
+      <div
+        className={`inline-flex max-w-[88%] items-center gap-1.5 rounded-full border border-white/20 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.48)] ${
+          compact ? "px-3 py-1 text-xs" : "px-4 py-1.5 text-sm"
+        } font-medium leading-snug`}
+        style={{
+          background,
+          color: textColor,
+          textShadow: "0 1px 2px rgba(0, 0, 0, 0.35)",
+        }}
+      >
+        <span
+          className="inline-flex shrink-0 items-center gap-0.5 tracking-tight"
+          aria-label={`Đánh giá ${parsedReview.rating} trên 5 sao`}
+        >
+          {REVIEW_STAR_KEYS.map((key, idx) => (
+            <span
+              key={key}
+              aria-hidden="true"
+              className={idx < parsedReview.rating ? "text-[var(--accent-amber)]" : "text-white/30"}
+            >
+              ★
+            </span>
+          ))}
+        </span>
+        {parsedReview.comment ? <span className="truncate">{parsedReview.comment}</span> : null}
+      </div>
+    );
+  }
+
+  // 2. Color Palette Overlay (render clean color swatches instead of raw "#6F7968" hex codes)
+  const isColorOverlay =
+    first?.overlayId === "caption:color_palette" ||
+    first?.overlayId === "caption:colors" ||
+    rawData.type === "color_palette" ||
+    rawData.type === "colors";
+  if (isColorOverlay) {
+    const swatches = extractPaletteSwatches(rawData);
+    const labelText =
+      sanitizeCaptionText(rawData.text) ||
+      sanitizeCaptionText(first?.text) ||
+      sanitizeCaptionText(first?.altText);
+    if (swatches.length < 2 && !labelText) {
+      return null;
+    }
+    return (
+      <div
+        className={`inline-flex max-w-[88%] items-center gap-1.5 rounded-full border border-white/20 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.48)] ${
+          compact ? "px-3 py-1 text-xs" : "px-3.5 py-1.5 text-sm"
+        } font-medium leading-snug`}
+        style={{
+          background: "rgba(12, 12, 16, 0.78)",
+          color: textColor,
+        }}
+      >
+        {swatches.length >= 2 ? (
+          <span className="inline-flex shrink-0 items-center gap-1" aria-label="Bảng màu ảnh">
+            {swatches.map((hex, i) => (
+              <span
+                key={SWATCH_KEYS[i] ?? hex}
+                aria-hidden="true"
+                className={`${compact ? "h-3 w-3" : "h-3.5 w-3.5"} rounded-full ring-1 ring-white/40`}
+                style={{ backgroundColor: hex }}
+              />
+            ))}
+          </span>
+        ) : null}
+        {labelText ? <span className="truncate">{labelText}</span> : null}
+      </div>
+    );
+  }
+
+  // 3. Standard / Music / Time / Location / Weather Overlays (raw hex codes suppressed)
+  const payload = rawData.payload;
+  const musicText =
+    first?.overlayId === "caption:music" && payload?.song_title
+      ? payload.artist
+        ? `${payload.song_title} — ${payload.artist}`
+        : payload.song_title
+      : "";
+
+  const displayText =
+    sanitizeCaptionText(rawData.text) ||
+    sanitizeCaptionText(first?.text) ||
+    sanitizeCaptionText(musicText) ||
+    sanitizeCaptionText(first?.altText) ||
+    sanitizeCaptionText(caption);
+
+  if (!displayText) return null;
 
   const iconNode =
     renderOverlayLeadingIcon(rawData.icon, compact) ??

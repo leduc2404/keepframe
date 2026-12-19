@@ -117,6 +117,12 @@ const LOCAL_STORAGE_SESSION_KEY = "keepframe_session_fallback";
 const LOCAL_STORAGE_API_KEY = "keepframe_firebase_api_key_fallback";
 
 export class DesktopSessionStore implements SessionStore {
+  private readonly isActiveGuard: (() => boolean) | undefined;
+
+  constructor(isActiveGuard?: () => boolean) {
+    this.isActiveGuard = isActiveGuard;
+  }
+
   public async load(): Promise<SessionData | null> {
     let raw: string | null = null;
     if (isTauriRuntime()) {
@@ -152,6 +158,9 @@ export class DesktopSessionStore implements SessionStore {
   }
 
   public async save(data: SessionData): Promise<void> {
+    if (this.isActiveGuard && !this.isActiveGuard()) {
+      return;
+    }
     const serialized = `${JSON.stringify(data, null, 2)}\n`;
     if (isTauriRuntime()) {
       await invoke("save_session_json", { json: serialized });
@@ -169,6 +178,9 @@ export class DesktopSessionStore implements SessionStore {
   }
 
   public async clear(): Promise<void> {
+    if (this.isActiveGuard && !this.isActiveGuard()) {
+      return;
+    }
     if (isTauriRuntime()) {
       await invoke("clear_session_json");
       return;
@@ -344,6 +356,206 @@ export async function setWidgetLocked(locked: boolean): Promise<void> {
   await invoke("set_widget_locked", { locked });
 }
 
+export interface SavedAccountSummary {
+  uid: string;
+  displayName?: string | null;
+  username?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  profilePictureUrl?: string | null;
+  addedAtMs: number;
+  lastUsedAtMs: number;
+}
+
+export interface AccountsVaultState {
+  version: number;
+  activeUid: string | null;
+  accounts: SavedAccountSummary[];
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseUrl: string;
+  releaseNotes: string;
+  publishedAt?: string | null;
+  installChannel: string;
+  assetName?: string | null;
+  assetSizeBytes?: number | null;
+  canAutoInstall: boolean;
+}
+
+export interface UpdateProgressPayload {
+  stage: "checking" | "downloading" | "verifying" | "applying" | string;
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  detail: string;
+}
+
+export interface UpdateApplyResult {
+  action: "installer_launched" | "appimage_restarted" | "manual_deb" | "downloaded" | string;
+  version: string;
+  verifiedSha256: string;
+  downloadedPath: string;
+  manualCommand?: string | null;
+  message: string;
+}
+
+export type WidgetSizePreset = "sm" | "md" | "lg";
+
+export interface RichNotificationOptions {
+  thumbnailUrl?: string | null;
+  avatarUrl?: string | null;
+  targetTab?: "feed" | "chat";
+  peerUid?: string | null;
+}
+
+const LOCAL_STORAGE_VAULT_KEY = "keepframe_accounts_vault_v1";
+
+function readBrowserVault(): AccountsVaultState {
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_VAULT_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as AccountsVaultState;
+      if (parsed && Array.isArray(parsed.accounts)) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return { version: 1, activeUid: null, accounts: [] };
+}
+
+function writeBrowserVault(vault: AccountsVaultState): void {
+  try {
+    localStorage.setItem(LOCAL_STORAGE_VAULT_KEY, JSON.stringify(vault));
+  } catch {
+    // ignore
+  }
+}
+
+export async function listSavedAccounts(): Promise<AccountsVaultState> {
+  if (isTauriRuntime()) {
+    return invoke<AccountsVaultState>("list_saved_accounts");
+  }
+  return readBrowserVault();
+}
+
+export async function upsertSavedAccountProfile(profile: {
+  uid: string;
+  displayName?: string | null;
+  username?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  profilePictureUrl?: string | null;
+}): Promise<AccountsVaultState> {
+  if (isTauriRuntime()) {
+    return invoke<AccountsVaultState>("upsert_saved_account_profile", {
+      profile: {
+        uid: profile.uid,
+        displayName: profile.displayName ?? null,
+        username: profile.username ?? null,
+        email: profile.email ?? null,
+        phone: profile.phone ?? null,
+        profilePictureUrl: profile.profilePictureUrl ?? null,
+      },
+    });
+  }
+  const vault = readBrowserVault();
+  const now = Date.now();
+  const existing = vault.accounts.find((a) => a.uid === profile.uid);
+  if (existing) {
+    if (profile.displayName !== undefined) existing.displayName = profile.displayName;
+    if (profile.username !== undefined) existing.username = profile.username;
+    if (profile.email !== undefined) existing.email = profile.email;
+    if (profile.phone !== undefined) existing.phone = profile.phone;
+    if (profile.profilePictureUrl !== undefined) {
+      existing.profilePictureUrl = profile.profilePictureUrl;
+    }
+    existing.lastUsedAtMs = now;
+  } else {
+    vault.accounts.push({
+      uid: profile.uid,
+      displayName: profile.displayName ?? null,
+      username: profile.username ?? null,
+      email: profile.email ?? null,
+      phone: profile.phone ?? null,
+      profilePictureUrl: profile.profilePictureUrl ?? null,
+      addedAtMs: now,
+      lastUsedAtMs: now,
+    });
+  }
+  vault.activeUid = profile.uid;
+  writeBrowserVault(vault);
+  return vault;
+}
+
+export async function switchActiveAccount(uid: string): Promise<AccountsVaultState> {
+  if (isTauriRuntime()) {
+    return invoke<AccountsVaultState>("switch_active_account", { uid });
+  }
+  const vault = readBrowserVault();
+  vault.activeUid = uid;
+  const entry = vault.accounts.find((a) => a.uid === uid);
+  if (entry) entry.lastUsedAtMs = Date.now();
+  writeBrowserVault(vault);
+  return vault;
+}
+
+export async function removeSavedAccount(uid: string): Promise<AccountsVaultState> {
+  if (isTauriRuntime()) {
+    return invoke<AccountsVaultState>("remove_saved_account", { uid });
+  }
+  const vault = readBrowserVault();
+  vault.accounts = vault.accounts.filter((a) => a.uid !== uid);
+  if (vault.activeUid === uid) {
+    vault.activeUid = vault.accounts[0]?.uid ?? null;
+  }
+  writeBrowserVault(vault);
+  return vault;
+}
+
+export async function updateTrayAccountTooltip(label: string | null): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("update_tray_account_tooltip", { label }).catch(() => undefined);
+}
+
+export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
+  if (!isTauriRuntime()) {
+    return {
+      currentVersion: "2.0.0",
+      latestVersion: "2.0.0",
+      hasUpdate: false,
+      releaseUrl: "https://github.com/leduc2404/keepframe/releases",
+      releaseNotes: "",
+      publishedAt: null,
+      installChannel: "browser-preview",
+      assetName: null,
+      assetSizeBytes: null,
+      canAutoInstall: false,
+    };
+  }
+  return invoke<UpdateCheckResult>("check_for_app_update");
+}
+
+export async function downloadAndApplyUpdate(): Promise<UpdateApplyResult> {
+  if (!isTauriRuntime()) {
+    throw new Error("Tự động cập nhật chỉ khả dụng trên ứng dụng Keepframe Desktop.");
+  }
+  return invoke<UpdateApplyResult>("download_and_apply_update");
+}
+
+export async function openUpdatesCacheFolder(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("open_updates_cache_folder");
+}
+
+export async function setWidgetSize(preset: WidgetSizePreset): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("set_widget_size", { preset });
+}
+
 export async function getAutostartEnabled(): Promise<boolean> {
   if (!isTauriRuntime()) return false;
   return invoke<boolean>("get_autostart_enabled");
@@ -367,8 +579,27 @@ export async function hideMainAppWindow(): Promise<void> {
   await invoke("hide_main_window");
 }
 
-export async function sendDesktopNotification(title: string, body: string): Promise<void> {
+export async function sendDesktopNotification(
+  title: string,
+  body: string,
+  rich?: RichNotificationOptions,
+): Promise<void> {
   if (isTauriRuntime()) {
+    try {
+      await invoke("send_rich_notification", {
+        payload: {
+          title,
+          body,
+          thumbnailUrl: rich?.thumbnailUrl ?? null,
+          avatarUrl: rich?.avatarUrl ?? null,
+          targetTab: rich?.targetTab ?? "feed",
+          peerUid: rich?.peerUid ?? null,
+        },
+      });
+      return;
+    } catch {
+      // Fall back to standard Tauri notification plugin
+    }
     let granted = await isPermissionGranted();
     if (!granted) {
       const permission = await requestPermission();
@@ -381,12 +612,13 @@ export async function sendDesktopNotification(title: string, body: string): Prom
   }
 
   if ("Notification" in window) {
+    const icon = sanitizeTrustedMediaUrl(rich?.avatarUrl ?? rich?.thumbnailUrl) ?? undefined;
     if (Notification.permission === "granted") {
-      new Notification(title, { body });
+      new Notification(title, { body, ...(icon ? { icon } : {}) });
     } else if (Notification.permission !== "denied") {
       const perm = await Notification.requestPermission();
       if (perm === "granted") {
-        new Notification(title, { body });
+        new Notification(title, { body, ...(icon ? { icon } : {}) });
       }
     }
   }
@@ -448,6 +680,78 @@ export async function pickAndCompressVideoWithSidecar(
     durationSec: res.durationSec,
     codec: res.codec,
   };
+}
+
+export interface FfmpegStatus {
+  available: boolean;
+  path: string;
+  supportsHevc: boolean;
+}
+
+export interface MediaCacheStats {
+  fileCount: number;
+  totalBytes: number;
+  limitMb: number;
+}
+
+export async function checkFfmpegStatus(): Promise<FfmpegStatus> {
+  if (!isTauriRuntime()) {
+    return { available: false, path: "", supportsHevc: false };
+  }
+  try {
+    return await invoke<FfmpegStatus>("check_ffmpeg_status");
+  } catch {
+    return { available: false, path: "", supportsHevc: false };
+  }
+}
+
+export function buildKfMediaUrl(key: string): string {
+  const isWin =
+    typeof navigator !== "undefined" && /windows|win32|win64/i.test(navigator.userAgent);
+  return isWin ? `http://kfmedia.localhost/${key}` : `kfmedia://localhost/${key}`;
+}
+
+export async function lookupCachedMediaKeys(urls: string[]): Promise<(string | null)[]> {
+  if (!isTauriRuntime() || urls.length === 0) {
+    return urls.map(() => null);
+  }
+  try {
+    return await invoke<(string | null)[]>("lookup_cached_media_keys", { urls });
+  } catch {
+    return urls.map(() => null);
+  }
+}
+
+export async function cacheRemoteMedia(url: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    return await invoke<string>("cache_remote_media", { url });
+  } catch {
+    return null;
+  }
+}
+
+export async function getMediaCacheStats(): Promise<MediaCacheStats> {
+  if (!isTauriRuntime()) {
+    return { fileCount: 0, totalBytes: 0, limitMb: 200 };
+  }
+  try {
+    return await invoke<MediaCacheStats>("get_media_cache_stats");
+  } catch {
+    return { fileCount: 0, totalBytes: 0, limitMb: 200 };
+  }
+}
+
+export async function setMediaCacheLimitMb(limitMb: number): Promise<MediaCacheStats> {
+  if (!isTauriRuntime()) {
+    return { fileCount: 0, totalBytes: 0, limitMb };
+  }
+  return invoke<MediaCacheStats>("set_media_cache_limit_mb", { limitMb });
+}
+
+export async function clearMediaCache(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("clear_media_cache");
 }
 
 export async function connectChatWs(url: string, headers: Record<string, string>): Promise<void> {

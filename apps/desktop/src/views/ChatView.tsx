@@ -13,9 +13,22 @@ import {
   useRef,
   useState,
 } from "react";
-import { loadCachedConversations, saveCachedConversations } from "../lib/cache-db.ts";
+import {
+  NoelAmbientSnow,
+  NoelCardSnowDrift,
+  NoelCornerFrost,
+  NoelSnowflakeMark,
+} from "../components/NoelDecorations.tsx";
+import { SmartMediaImage } from "../components/SmartMediaImage.tsx";
+import { useToast } from "../components/ToastProvider.tsx";
+import {
+  loadCachedConversations,
+  loadCachedMessages,
+  saveCachedConversations,
+  saveCachedMessages,
+} from "../lib/cache-db.ts";
 import { useLocket } from "../lib/client-context.tsx";
-import { formatRelativeTimeVi, sanitizeTrustedMediaUrl } from "../lib/media-utils.ts";
+import { formatRelativeTimeVi, sanitizeTrustedMediaUrl, toValidDate } from "../lib/media-utils.ts";
 import {
   connectChatWs,
   disconnectChatWs,
@@ -38,16 +51,45 @@ function computeMessagesFingerprint(list: ChatMessage[]): string {
   return `${list.length}:${lastId}:${rxCount}:${rxSig}`;
 }
 
+function formatChatDayDivider(dateInput: Date | null): string {
+  const d = toValidDate(dateInput);
+  if (!d) return "";
+  const now = new Date();
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startMsg = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diff = Math.round((startToday - startMsg) / 86_400_000);
+  if (diff <= 0) return "Hôm nay";
+  if (diff === 1) return "Hôm qua";
+  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
+}
+
+function getDateKey(dateInput: Date | null): string {
+  const d = toValidDate(dateInput);
+  if (!d) return "";
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+function formatMessageTime(dateInput: Date | null): string {
+  const d = toValidDate(dateInput);
+  if (!d) return "";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
 export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | null }) {
-  const { client, uid, friends, settings, updateSettings } = useLocket();
+  const { client, uid, friends, settings, updateSettings, reportChatConversations } = useLocket();
+  const isNoel = settings.appTheme === "noel";
+  const toast = useToast();
 
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [activePeerUid, setActivePeerUid] = useState<string | null>(initialPeerUid);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [optimisticMsgs, setOptimisticMsgs] = useState<ChatMessage[]>([]);
   const [draftText, setDraftText] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [wsState, setWsState] = useState<"idle" | "connecting" | "connected" | "polling">("idle");
+  const [wsState, setWsState] = useState<
+    "idle" | "connecting" | "reconnecting" | "connected" | "polling"
+  >("idle");
   const [loadingMsgs, setLoadingMsgs] = useState(false);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   const [newBelowCount, setNewBelowCount] = useState(0);
@@ -71,6 +113,7 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
 
     const live = await client.chat.listConversations(true);
     setConversations(live);
+    reportChatConversations(live);
     void saveCachedConversations(uid, live);
 
     if (initialPeerUid) {
@@ -81,7 +124,7 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
       setActiveConvId(live[0].conversationId);
       setActivePeerUid(live[0].peerUid);
     }
-  }, [client, uid, initialPeerUid]);
+  }, [client, uid, initialPeerUid, reportChatConversations]);
 
   useEffect(() => {
     void loadConversations();
@@ -104,11 +147,20 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
         setPreviewImageUrl(null);
       }
     };
+    const onAccountSwitched = () => {
+      setConversations([]);
+      setActiveConvId(null);
+      setActivePeerUid(null);
+      setMessages([]);
+      setPreviewImageUrl(null);
+    };
     window.addEventListener("locket:manual-sync", onManualSync);
     window.addEventListener("locket:peer-purged", onPeerPurged);
+    window.addEventListener("locket:account-switched", onAccountSwitched);
     return () => {
       window.removeEventListener("locket:manual-sync", onManualSync);
       window.removeEventListener("locket:peer-purged", onPeerPurged);
+      window.removeEventListener("locket:account-switched", onAccountSwitched);
     };
   }, [loadConversations]);
 
@@ -118,18 +170,40 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
       const seq = ++requestSeqRef.current;
 
       if (mode === "initial") {
-        setLoadingMsgs(true);
         lastFingerprintRef.current = "";
         lastSeenMsgIdRef.current = null;
         isNearBottomRef.current = true;
         setNewBelowCount(0);
         setShowJumpToBottom(false);
+
+        // Instant 0ms hydration from Dexie messages cache before network roundtrip
+        let hydratedFromCache = false;
+        if (uid) {
+          const cached = await loadCachedMessages(uid, convId).catch(() => []);
+          if (seq !== requestSeqRef.current || activeConvIdRef.current !== convId) {
+            return;
+          }
+          if (cached.length > 0) {
+            hydratedFromCache = true;
+            pendingScrollModeRef.current = "instant";
+            lastFingerprintRef.current = computeMessagesFingerprint(cached);
+            lastSeenMsgIdRef.current = cached[cached.length - 1]?.messageId ?? null;
+            setMessages(cached);
+          }
+        }
+        if (!hydratedFromCache) {
+          setLoadingMsgs(true);
+        }
       }
 
       try {
         const list = await client.chat.getMessages(convId);
         if (seq !== requestSeqRef.current || activeConvIdRef.current !== convId) {
           return;
+        }
+
+        if (uid && list.length > 0) {
+          void saveCachedMessages(uid, convId, list);
         }
 
         const fp = computeMessagesFingerprint(list);
@@ -181,7 +255,7 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
         }
       }
     },
-    [client, settings.ghostMode],
+    [client, uid, settings.ghostMode],
   );
 
   const loadMessagesRef = useRef(loadMessages);
@@ -200,6 +274,7 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
   }, [messages]);
 
   useEffect(() => {
+    setOptimisticMsgs([]);
     if (activeConvId) {
       setMessages([]);
       void loadMessages(activeConvId, "initial");
@@ -222,11 +297,13 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
     return () => window.removeEventListener("keydown", onKey);
   }, [previewImageUrl]);
 
-  // Real-time WebSocket (native Tauri) or clean 6s polling fallback in Vite preview
+  // Real-time WebSocket Supervisor (native Tauri with Ping/Pong, auto-reconnect & token refresh)
+  // or clean 6s polling fallback in Vite browser preview.
   useEffect(() => {
     if (!client || !activePeerUid) return;
     let active = true;
     let unsubStatus: (() => void) | undefined;
+    let unsubAuthExpired: (() => void) | undefined;
     let unsubMsg: (() => void) | undefined;
 
     if (isTauriRuntime()) {
@@ -234,13 +311,30 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
         if (!active) return;
         if (payload.state === "connected") setWsState("connected");
         else if (payload.state === "connecting") setWsState("connecting");
+        else if (payload.state === "reconnecting") setWsState("reconnecting");
         else setWsState("polling");
       }).then((fn) => {
-        if (!active) {
-          fn();
-        } else {
-          unsubStatus = fn;
-        }
+        if (!active) fn();
+        else unsubStatus = fn;
+      });
+
+      void subscribeAppEvent("chat:ws-auth-expired", () => {
+        if (!active) return;
+        setWsState("reconnecting");
+        void client.session
+          .getValidIdToken(true)
+          .then(() => client.chat.buildWebSocketConfig(activePeerUid))
+          .then((cfg) => {
+            if (active) {
+              void connectChatWs(cfg.url, cfg.headers);
+            }
+          })
+          .catch(() => {
+            if (active) setWsState("polling");
+          });
+      }).then((fn) => {
+        if (!active) fn();
+        else unsubAuthExpired = fn;
       });
 
       void subscribeAppEvent<{ raw: string }>("chat:ws-message", () => {
@@ -248,11 +342,8 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
           void loadMessagesRef.current(activeConvId, "poll");
         }
       }).then((fn) => {
-        if (!active) {
-          fn();
-        } else {
-          unsubMsg = fn;
-        }
+        if (!active) fn();
+        else unsubMsg = fn;
       });
 
       void client.chat.buildWebSocketConfig(activePeerUid).then((cfg) => {
@@ -264,6 +355,7 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
       return () => {
         active = false;
         unsubStatus?.();
+        unsubAuthExpired?.();
         unsubMsg?.();
         void disconnectChatWs();
       };
@@ -307,25 +399,57 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
     if (!client || !activePeerUid || !draftText.trim()) return;
     const text = draftText.trim();
     setDraftText("");
-    const res = await client.chat.sendMessage({
-      receiverUid: activePeerUid,
+
+    const tempId = `opt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const now = new Date();
+    const optimistic: ChatMessage = {
+      messageId: tempId,
+      conversationId: activeConvId ?? "",
+      clientToken: tempId,
+      senderUid: uid ?? "",
       text,
-    });
-    const convId = res.conversationUid ?? activeConvId;
-    if (convId) {
-      if (convId !== activeConvId) {
-        setActiveConvId(convId);
-      } else {
-        await loadMessages(convId, "send");
+      createdAt: now,
+      createdAtIso: now.toISOString(),
+      replyMomentUid: null,
+      thumbnailUrl: null,
+      reactions: [],
+      isMe: true,
+    };
+    pendingScrollModeRef.current = "smooth";
+    isNearBottomRef.current = true;
+    setOptimisticMsgs((prev) => [...prev, optimistic]);
+
+    try {
+      const res = await client.chat.sendMessage({
+        receiverUid: activePeerUid,
+        text,
+      });
+      setOptimisticMsgs((prev) => prev.filter((m) => m.messageId !== tempId));
+      const convId = res.conversationUid ?? activeConvId;
+      if (convId) {
+        if (convId !== activeConvId) {
+          setActiveConvId(convId);
+        } else {
+          await loadMessages(convId, "send");
+        }
+        await loadConversations();
       }
-      await loadConversations();
+    } catch (err) {
+      setOptimisticMsgs((prev) => prev.filter((m) => m.messageId !== tempId));
+      setDraftText(text);
+      toast.error(err instanceof Error ? err.message : "Gửi tin nhắn thất bại");
     }
   }
 
   async function handleRecall(messageId: string) {
     if (!client || !activeConvId) return;
-    await client.chat.deleteMessage(activeConvId, messageId);
-    await loadMessages(activeConvId, "mutate");
+    try {
+      await client.chat.deleteMessage(activeConvId, messageId);
+      await loadMessages(activeConvId, "mutate");
+      toast.info("Đã thu hồi tin nhắn");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Thu hồi tin nhắn thất bại");
+    }
   }
 
   async function handleReactMessage(msg: ChatMessage, emoji: string) {
@@ -374,19 +498,27 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
 
   const peerFriend = friends.find((f) => f.uid === activePeerUid)?.profile;
   const activeConv = conversations.find((c) => c.conversationId === activeConvId);
+  const peerAvatarUrl = sanitizeTrustedMediaUrl(
+    activeConv?.peerProfile?.profilePictureUrl ?? peerFriend?.profilePictureUrl,
+  );
   const peerDisplayName =
     activeConv?.peerProfile?.displayName ??
     peerFriend?.displayName ??
     activePeerUid ??
     "Chọn hội thoại";
+  const displayedMessages = useMemo(
+    () => (optimisticMsgs.length > 0 ? [...messages, ...optimisticMsgs] : messages),
+    [messages, optimisticMsgs],
+  );
 
   return (
     <div className="grid h-full min-h-0 overflow-hidden grid-cols-1 md:grid-cols-[300px_1fr]">
       {/* Left Conversation List */}
       <aside className="flex min-h-0 max-h-56 flex-col overflow-hidden border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] md:max-h-none md:border-b-0 md:border-r">
         <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-4 py-3">
-          <span className="font-display text-sm font-semibold">
-            Hội thoại ({conversations.length})
+          <span className="inline-flex items-center gap-1.5 font-display text-sm font-semibold">
+            {isNoel ? <NoelSnowflakeMark className="h-3.5 w-3.5 text-[#cfe4fc]/75" /> : null}
+            <span>Hội thoại ({conversations.length})</span>
           </span>
           <button
             type="button"
@@ -525,20 +657,47 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
 
       {/* Right Chat Stream */}
       <div className="relative flex min-h-0 flex-col overflow-hidden bg-[var(--bg-canvas)]">
-        <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]/50 px-5 py-3">
-          <div className="font-display text-sm font-bold">{peerDisplayName}</div>
-          <div className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+        {isNoel ? <NoelAmbientSnow /> : null}
+        <div className="relative z-10 flex shrink-0 items-center justify-between overflow-hidden border-b border-[var(--border-hairline)] bg-[var(--bg-glass)] px-5 py-3 backdrop-blur-xl">
+          {isNoel ? <NoelCornerFrost compact corners="top-right" /> : null}
+          <div className="relative z-10 flex min-w-0 items-center gap-2.5">
+            {peerAvatarUrl ? (
+              <img
+                src={peerAvatarUrl}
+                alt={peerDisplayName}
+                referrerPolicy="no-referrer"
+                className={`h-8 w-8 shrink-0 rounded-full border object-cover ${
+                  isNoel ? "border-[rgba(224,240,255,0.34)]" : "border-[var(--border-hairline)]"
+                }`}
+              />
+            ) : activePeerUid ? (
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--accent-amber-soft)] text-xs font-bold text-[var(--accent-amber)]">
+                {peerDisplayName.slice(0, 1).toUpperCase()}
+              </span>
+            ) : null}
+            <div className="min-w-0">
+              <div className="truncate font-display text-sm font-bold">{peerDisplayName}</div>
+              {peerFriend?.username ? (
+                <div className="truncate text-[11px] text-[var(--text-muted)]">
+                  @{peerFriend.username}
+                </div>
+              ) : null}
+            </div>
+          </div>
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-panel)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)]">
             <Radio
-              className={`h-3.5 w-3.5 ${
+              className={`h-3 w-3 ${
                 wsState === "connected" ? "text-[var(--success)]" : "text-[var(--accent-amber)]"
               }`}
             />
             <span>
               {wsState === "connected"
                 ? "WebSocket Live"
-                : wsState === "connecting"
-                  ? "Đang kết nối..."
-                  : "Sync tự động"}
+                : wsState === "reconnecting"
+                  ? "Đang kết nối lại..."
+                  : wsState === "connecting"
+                    ? "Đang kết nối..."
+                    : "Sync tự động"}
             </span>
           </div>
         </div>
@@ -546,94 +705,178 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
         <div
           ref={messagesContainerRef}
           onScroll={handleMessagesScroll}
-          className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4"
+          className="relative z-10 min-h-0 flex-1 overflow-y-auto px-4 py-4"
         >
-          {loadingMsgs && messages.length === 0 ? (
-            <div className="text-center text-xs text-[var(--text-muted)]">Đang tải tin nhắn...</div>
-          ) : messages.length === 0 ? (
-            <div className="text-center text-xs text-[var(--text-muted)]">
-              Chọn một người bạn để xem lịch sử hoặc nhắn tin ngay.
+          {loadingMsgs && displayedMessages.length === 0 ? (
+            <div className="space-y-3 py-4">
+              <div className="kf-shimmer h-10 w-52 rounded-2xl" />
+              <div className="kf-shimmer ml-auto h-10 w-64 rounded-2xl" />
+              <div className="kf-shimmer h-16 w-48 rounded-2xl" />
+            </div>
+          ) : displayedMessages.length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
+              {isNoel ? (
+                <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[rgba(224,240,255,0.2)] bg-[var(--bg-surface)]/80 text-[#d8ecff]">
+                  <NoelSnowflakeMark className="h-4 w-4" />
+                </div>
+              ) : null}
+              <div className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                {activePeerUid
+                  ? `Bắt đầu trò chuyện với ${peerDisplayName}`
+                  : "Chưa chọn hội thoại"}
+              </div>
+              <p className="text-xs text-[var(--text-muted)]">
+                Chọn một người bạn ở cột bên trái để xem lịch sử hoặc gửi tin nhắn ngay.
+              </p>
             </div>
           ) : (
-            messages.map((msg) => (
-              <div
-                key={msg.messageId}
-                className={`group flex flex-col ${msg.isMe ? "items-end" : "items-start"}`}
-              >
-                <div
-                  className={`max-w-[75%] rounded-2xl px-3.5 py-2 text-sm ${
-                    msg.isMe
-                      ? "bg-[var(--accent-amber)] text-[var(--accent-ink)] font-medium"
-                      : "border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
-                  }`}
-                >
-                  {sanitizeTrustedMediaUrl(msg.thumbnailUrl) ? (
-                    <button
-                      type="button"
-                      onClick={() => setPreviewImageUrl(sanitizeTrustedMediaUrl(msg.thumbnailUrl))}
-                      aria-label="Phóng to ảnh Locket"
-                      className="mb-2 block overflow-hidden rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--accent-amber)]"
-                    >
-                      <img
-                        src={sanitizeTrustedMediaUrl(msg.thumbnailUrl) ?? ""}
-                        alt="Moment đính kèm"
-                        referrerPolicy="no-referrer"
-                        className="h-40 w-40 object-cover transition hover:scale-105"
-                        loading="lazy"
-                        decoding="async"
-                      />
-                    </button>
-                  ) : null}
-                  {msg.text ? (
-                    <div className="whitespace-pre-wrap break-words">{msg.text}</div>
-                  ) : null}
-                  {!msg.text && msg.replyMomentUid ? (
-                    <div className="text-xs opacity-75">Đã chia sẻ một Locket</div>
-                  ) : null}
-                </div>
+            displayedMessages.map((msg, idx) => {
+              const prev = displayedMessages[idx - 1];
+              const next = displayedMessages[idx + 1];
+              const isOptimistic = msg.messageId.startsWith("opt-");
+              const dayKey = getDateKey(msg.createdAt);
+              const showDayDivider = Boolean(
+                dayKey && dayKey !== getDateKey(prev?.createdAt ?? null),
+              );
 
-                <div className="mt-1 flex items-center gap-2 text-[10px] text-[var(--text-muted)]">
-                  <span>{formatRelativeTimeVi(msg.createdAt)}</span>
-                  {msg.reactions.length > 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleRemoveOwnReaction(msg)}
-                      title={
-                        uid && msg.reactions.some((r) => r.senderUid === uid)
-                          ? "Nhấn để gỡ cảm xúc của bạn"
-                          : undefined
-                      }
-                      className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-xs hover:border-[var(--border-amber)]"
-                    >
-                      {msg.reactions.map((r) => r.emoji).join(" ")}
-                    </button>
+              const sameSenderAsPrev =
+                !showDayDivider &&
+                Boolean(prev) &&
+                prev?.isMe === msg.isMe &&
+                Math.abs(
+                  (toValidDate(msg.createdAt)?.getTime() ?? 0) -
+                    (toValidDate(prev?.createdAt)?.getTime() ?? 0),
+                ) < 180_000;
+
+              const sameSenderAsNext =
+                Boolean(next) &&
+                getDateKey(next?.createdAt ?? null) === dayKey &&
+                next?.isMe === msg.isMe &&
+                Math.abs(
+                  (toValidDate(next?.createdAt)?.getTime() ?? 0) -
+                    (toValidDate(msg.createdAt)?.getTime() ?? 0),
+                ) < 180_000;
+
+              const bubbleCorner = msg.isMe
+                ? sameSenderAsPrev && sameSenderAsNext
+                  ? "rounded-2xl rounded-r-md"
+                  : sameSenderAsPrev
+                    ? "rounded-2xl rounded-tr-md"
+                    : sameSenderAsNext
+                      ? "rounded-2xl rounded-br-md"
+                      : "rounded-2xl"
+                : sameSenderAsPrev && sameSenderAsNext
+                  ? "rounded-2xl rounded-l-md"
+                  : sameSenderAsPrev
+                    ? "rounded-2xl rounded-tl-md"
+                    : sameSenderAsNext
+                      ? "rounded-2xl rounded-bl-md"
+                      : "rounded-2xl";
+
+              const safeThumb = sanitizeTrustedMediaUrl(msg.thumbnailUrl);
+
+              return (
+                <div
+                  key={msg.messageId}
+                  className={sameSenderAsPrev ? "mt-1" : "mt-3.5 first:mt-0"}
+                >
+                  {showDayDivider ? (
+                    <div className="my-4 flex items-center justify-center">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-0.5 text-[11px] font-medium tabular-nums ${
+                          isNoel
+                            ? "border-[rgba(224,240,255,0.18)] bg-[var(--bg-surface)]/90 text-[#cfe0e8]"
+                            : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]"
+                        }`}
+                      >
+                        {isNoel ? (
+                          <NoelSnowflakeMark className="h-2.5 w-2.5 text-[#cfe4fc]/70" />
+                        ) : null}
+                        <span>{formatChatDayDivider(msg.createdAt)}</span>
+                      </span>
+                    </div>
                   ) : null}
-                  {msg.isMe ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleRecall(msg.messageId)}
-                      aria-label="Thu hồi tin nhắn"
-                      className="opacity-0 transition group-hover:opacity-100 hover:text-[var(--danger)]"
+
+                  <div className={`group flex flex-col ${msg.isMe ? "items-end" : "items-start"}`}>
+                    <div
+                      className={`max-w-[75%] px-3.5 py-2 text-sm transition-opacity ${bubbleCorner} ${
+                        isOptimistic ? "opacity-70" : "opacity-100"
+                      } ${
+                        msg.isMe
+                          ? "bg-[var(--accent-amber)] font-medium text-[var(--accent-ink)]"
+                          : "border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                      }`}
                     >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  ) : (
-                    <span className="flex gap-1 opacity-0 transition group-hover:opacity-100">
-                      {DEFAULT_QUICK_REACTIONS.map((e) => (
+                      {safeThumb ? (
                         <button
-                          key={e}
                           type="button"
-                          onClick={() => void handleReactMessage(msg, e)}
-                          className="hover:scale-125"
+                          onClick={() => setPreviewImageUrl(safeThumb)}
+                          aria-label="Phóng to ảnh Locket"
+                          className="mb-2 block h-40 w-40 overflow-hidden rounded-xl focus:outline-none focus:ring-2 focus:ring-[var(--accent-amber)]"
                         >
-                          {e}
+                          <SmartMediaImage
+                            src={safeThumb}
+                            alt="Moment đính kèm"
+                            className="h-full w-full object-cover transition hover:scale-105"
+                          />
                         </button>
-                      ))}
-                    </span>
-                  )}
+                      ) : null}
+                      {msg.text ? (
+                        <div className="whitespace-pre-wrap break-words">{msg.text}</div>
+                      ) : null}
+                      {!msg.text && msg.replyMomentUid ? (
+                        <div className="text-xs opacity-75">Đã chia sẻ một Locket</div>
+                      ) : null}
+                    </div>
+
+                    {!sameSenderAsNext || msg.reactions.length > 0 || isOptimistic ? (
+                      <div className="mt-1 flex items-center gap-2 text-[10px] text-[var(--text-muted)] tabular-nums">
+                        <span>
+                          {isOptimistic ? "Đang gửi..." : formatMessageTime(msg.createdAt)}
+                        </span>
+                        {msg.reactions.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveOwnReaction(msg)}
+                            title={
+                              uid && msg.reactions.some((r) => r.senderUid === uid)
+                                ? "Nhấn để gỡ cảm xúc của bạn"
+                                : undefined
+                            }
+                            className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-xs hover:border-[var(--border-amber)]"
+                          >
+                            {msg.reactions.map((r) => r.emoji).join(" ")}
+                          </button>
+                        ) : null}
+                        {!isOptimistic && msg.isMe ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleRecall(msg.messageId)}
+                            aria-label="Thu hồi tin nhắn"
+                            className="opacity-0 transition group-hover:opacity-100 hover:text-[var(--danger)]"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        ) : !isOptimistic ? (
+                          <span className="flex gap-1 opacity-0 transition group-hover:opacity-100">
+                            {DEFAULT_QUICK_REACTIONS.map((e) => (
+                              <button
+                                key={e}
+                                type="button"
+                                onClick={() => void handleReactMessage(msg, e)}
+                                className="hover:scale-125"
+                              >
+                                {e}
+                              </button>
+                            ))}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
 
@@ -651,16 +894,29 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
 
         <form
           onSubmit={(e) => void handleSend(e)}
-          className="flex shrink-0 gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3"
+          className="relative z-10 flex shrink-0 gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3"
         >
-          <input
-            type="text"
-            value={draftText}
-            onChange={(e) => setDraftText(e.target.value)}
-            disabled={!activePeerUid}
-            placeholder={activePeerUid ? `Nhắn cho ${peerDisplayName}...` : "Chọn hội thoại..."}
-            className="min-w-0 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-input)] px-3.5 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-amber)] focus:outline-none"
-          />
+          <div className="relative flex min-w-0 flex-1">
+            {isNoel ? (
+              <NoelCardSnowDrift
+                insetClass="inset-x-3 w-[calc(100%-24px)]"
+                maxHeight={4.4}
+                opacity={0.86}
+              />
+            ) : null}
+            <input
+              type="text"
+              value={draftText}
+              onChange={(e) => setDraftText(e.target.value)}
+              disabled={!activePeerUid}
+              placeholder={activePeerUid ? `Nhắn cho ${peerDisplayName}...` : "Chọn hội thoại..."}
+              className={`min-w-0 flex-1 rounded-xl border bg-[var(--bg-input)] px-3.5 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-amber)] focus:outline-none ${
+                isNoel
+                  ? "border-[rgba(224,240,255,0.22)] shadow-[inset_0_1px_0_rgba(240,248,255,0.12)]"
+                  : "border-[var(--border-strong)]"
+              }`}
+            />
+          </div>
           <button
             type="submit"
             aria-label="Gửi tin nhắn"

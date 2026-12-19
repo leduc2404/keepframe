@@ -14,9 +14,16 @@ import { pickAndExtractFirebaseKeyFromApk } from "../lib/runtime.ts";
 
 type LoginMode = "phone_password" | "phone_otp" | "email";
 
-export function LoginView() {
+interface LoginViewProps {
+  variant?: "initial" | "add-account";
+  onCancel?: () => void;
+  onSuccess?: () => void;
+}
+
+export function LoginView({ variant = "initial", onCancel, onSuccess }: LoginViewProps = {}) {
   const { client, hasApiKey, apiKeyMasked, configureApiKey, refreshSessionAndBootstrap } =
     useLocket();
+  const isAddAccount = variant === "add-account";
 
   const [mode, setMode] = useState<LoginMode>("phone_password");
   const [identifier, setIdentifier] = useState("");
@@ -83,10 +90,12 @@ export function LoginView() {
     try {
       if (mode === "email") {
         await client.auth.login(identifier, password);
-        await refreshSessionAndBootstrap(true);
+        await refreshSessionAndBootstrap(true, true);
+        onSuccess?.();
       } else if (mode === "phone_password") {
         await client.auth.loginWithPhonePassword(identifier, password);
-        await refreshSessionAndBootstrap(true);
+        await refreshSessionAndBootstrap(true, true);
+        onSuccess?.();
       } else {
         if (!otpSent) {
           const sendRes = await client.auth.sendPhoneVerificationCode(identifier, {
@@ -102,7 +111,8 @@ export function LoginView() {
           }
         } else {
           await client.auth.verifyPhoneCodeAndLogin(identifier, otpCode);
-          await refreshSessionAndBootstrap(true);
+          await refreshSessionAndBootstrap(true, true);
+          onSuccess?.();
         }
       }
     } catch (err) {
@@ -112,24 +122,26 @@ export function LoginView() {
     }
   }
 
-  return (
-    <div className="flex min-h-screen w-full items-center justify-center bg-[var(--bg-canvas)] p-4">
-      <div className="w-full max-w-md rounded-3xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-7 shadow-2xl">
-        {/* Brand Header */}
-        <div className="mb-5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3.5">
-            <KeepframeLogo className="h-12 w-12 shrink-0 drop-shadow-md" />
-            <div>
-              <h1 className="font-display text-xl font-bold tracking-tight text-[var(--text-primary)]">
-                Keepframe
-              </h1>
-              <p className="text-xs text-[var(--text-secondary)]">
-                Desktop client tương thích Locket Camera
-              </p>
-            </div>
+  const cardContent = (
+    <div className="kf-floating w-full max-w-md rounded-3xl border border-[var(--border-strong)] bg-[var(--bg-floating)] p-7">
+      {/* Brand Header */}
+      <div className="mb-5 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3.5">
+          <KeepframeLogo className="h-12 w-12 shrink-0 drop-shadow-md" />
+          <div>
+            <h1 className="font-display text-xl font-bold tracking-tight text-[var(--text-primary)]">
+              {isAddAccount ? "Thêm tài khoản" : "Keepframe"}
+            </h1>
+            <p className="text-xs text-[var(--text-secondary)]">
+              {isAddAccount
+                ? "Đăng nhập thêm tài khoản Locket để chuyển đổi nhanh"
+                : "Desktop client tương thích Locket Camera"}
+            </p>
           </div>
+        </div>
 
-          {hasApiKey ? (
+        <div className="flex items-center gap-1.5">
+          {hasApiKey && !isAddAccount ? (
             <button
               type="button"
               onClick={() => setSetupOpen((v) => !v)}
@@ -139,233 +151,257 @@ export function LoginView() {
               <span>API Key</span>
             </button>
           ) : null}
+          {isAddAccount && onCancel ? (
+            <button
+              type="button"
+              onClick={onCancel}
+              className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs font-semibold text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            >
+              Đóng
+            </button>
+          ) : null}
         </div>
+      </div>
 
-        {/* BYOK / 1-Click APK Key Setup Panel */}
-        {hasApiKey && !setupOpen ? (
-          <div className="mb-5 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-[var(--success-soft)] px-3 py-2 text-xs">
-            <div className="flex min-w-0 items-center gap-2 text-[var(--success)]">
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-              <span className="truncate font-medium">
-                Sẵn sàng kết nối · <span className="font-mono-code">{apiKeyMasked}</span>
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSetupOpen(true)}
-              className="shrink-0 text-[11px] font-semibold text-[var(--text-secondary)] underline underline-offset-2 hover:text-[var(--text-primary)]"
-            >
-              Đổi
-            </button>
+      {/* BYOK / 1-Click APK Key Setup Panel */}
+      {hasApiKey && !setupOpen ? (
+        <div className="mb-5 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-[var(--success-soft)] px-3 py-2 text-xs">
+          <div className="flex min-w-0 items-center gap-2 text-[var(--success)]">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span className="truncate font-medium">
+              Sẵn sàng kết nối · <span className="font-mono-code">{apiKeyMasked}</span>
+            </span>
           </div>
-        ) : showSetupPanel ? (
-          <div className="mb-5 space-y-3 rounded-2xl border border-[var(--border-amber)] bg-[var(--bg-canvas)]/85 p-4">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="font-display text-xs font-bold text-[var(--accent-amber)]">
-                  Cấu hình kết nối (BYOK)
-                </h2>
-                <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
-                  Dán Firebase API Key hoặc chọn gói cài đặt Locket gốc (.apk, .xapk, .ipa, .plist)
-                  để trích xuất &amp; xác thực cục bộ. Thiết lập một lần duy nhất.
-                </p>
-              </div>
-              {hasApiKey ? (
-                <button
-                  type="button"
-                  onClick={() => setSetupOpen(false)}
-                  className="shrink-0 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                >
-                  Đóng
-                </button>
-              ) : null}
+          <button
+            type="button"
+            onClick={() => setSetupOpen(true)}
+            className="shrink-0 text-[11px] font-semibold text-[var(--text-secondary)] underline underline-offset-2 hover:text-[var(--text-primary)]"
+          >
+            Đổi
+          </button>
+        </div>
+      ) : showSetupPanel ? (
+        <div className="mb-5 space-y-3 rounded-2xl border border-[var(--border-amber)] bg-[var(--bg-canvas)]/85 p-4">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="font-display text-xs font-bold text-[var(--accent-amber)]">
+                Cấu hình kết nối (BYOK)
+              </h2>
+              <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                Dán Firebase API Key hoặc chọn gói cài đặt Locket gốc (.apk, .xapk, .ipa, .plist) để
+                trích xuất &amp; xác thực cục bộ. Thiết lập một lần duy nhất.
+              </p>
             </div>
-
-            <button
-              type="button"
-              disabled={extractingApk || savingKey}
-              onClick={() => void handleExtractFromApk()}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-amber)] bg-[var(--accent-amber-soft)] px-3.5 py-2.5 text-xs font-bold text-[var(--accent-amber)] transition hover:bg-[var(--accent-amber)] hover:text-[var(--accent-ink)] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <FileArchive className="h-4 w-4" />
-              <span>
-                {extractingApk
-                  ? "Đang quét & xác thực khóa..."
-                  : "Trích xuất tự động từ file cài đặt"}
-              </span>
-            </button>
-
-            <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
-              <div className="h-px flex-1 bg-[var(--border-hairline)]" />
-              <span>hoặc nhập thủ công</span>
-              <div className="h-px flex-1 bg-[var(--border-hairline)]" />
-            </div>
-
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={manualApiKey}
-                onChange={(e) => setManualApiKey(e.target.value)}
-                placeholder="AIzaSy..."
-                aria-label="Nhập Firebase Client API Key"
-                className="font-mono-code min-w-0 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-amber)] focus:outline-none"
-              />
+            {hasApiKey ? (
               <button
                 type="button"
-                disabled={!manualApiKey.trim() || savingKey || extractingApk}
-                onClick={() => void handleSaveManualKey()}
-                className="shrink-0 rounded-xl bg-[var(--accent-amber)] px-3.5 py-2 text-xs font-bold text-[var(--accent-ink)] transition hover:bg-[var(--accent-amber-hover)] disabled:cursor-not-allowed disabled:bg-[var(--bg-elevated)] disabled:text-[var(--text-muted)]"
+                onClick={() => setSetupOpen(false)}
+                className="shrink-0 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               >
-                {savingKey ? "Đang kiểm tra..." : "Kiểm tra & Lưu"}
+                Đóng
               </button>
-            </div>
+            ) : null}
           </div>
-        ) : null}
 
-        {/* Mode Switcher */}
-        <div className="mb-5 grid grid-cols-3 gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-1">
           <button
             type="button"
-            onClick={() => {
-              setMode("phone_password");
-              setOtpSent(false);
-              setError(null);
-            }}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
-              mode === "phone_password"
-                ? "border border-[var(--border-amber)] bg-[var(--bg-elevated)] text-[var(--accent-amber)]"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
+            disabled={extractingApk || savingKey}
+            onClick={() => void handleExtractFromApk()}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-amber)] bg-[var(--accent-amber-soft)] px-3.5 py-2.5 text-xs font-bold text-[var(--accent-amber)] transition hover:bg-[var(--accent-amber)] hover:text-[var(--accent-ink)] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            <Phone className="h-3.5 w-3.5" />
-            <span>SĐT + MK</span>
+            <FileArchive className="h-4 w-4" />
+            <span>
+              {extractingApk
+                ? "Đang quét & xác thực khóa..."
+                : "Trích xuất tự động từ file cài đặt"}
+            </span>
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode("phone_otp");
-              setOtpSent(false);
-              setError(null);
-            }}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
-              mode === "phone_otp"
-                ? "border border-[var(--border-amber)] bg-[var(--bg-elevated)] text-[var(--accent-amber)]"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
+
+          <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
+            <div className="h-px flex-1 bg-[var(--border-hairline)]" />
+            <span>hoặc nhập thủ công</span>
+            <div className="h-px flex-1 bg-[var(--border-hairline)]" />
+          </div>
+
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={manualApiKey}
+              onChange={(e) => setManualApiKey(e.target.value)}
+              placeholder="AIzaSy..."
+              aria-label="Nhập Firebase Client API Key"
+              className="font-mono-code min-w-0 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-amber)] focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={!manualApiKey.trim() || savingKey || extractingApk}
+              onClick={() => void handleSaveManualKey()}
+              className="shrink-0 rounded-xl bg-[var(--accent-amber)] px-3.5 py-2 text-xs font-bold text-[var(--accent-ink)] transition hover:bg-[var(--accent-amber-hover)] disabled:cursor-not-allowed disabled:bg-[var(--bg-elevated)] disabled:text-[var(--text-muted)]"
+            >
+              {savingKey ? "Đang kiểm tra..." : "Kiểm tra & Lưu"}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Mode Switcher */}
+      <div className="mb-5 grid grid-cols-3 gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-1">
+        <button
+          type="button"
+          onClick={() => {
+            setMode("phone_password");
+            setOtpSent(false);
+            setError(null);
+          }}
+          className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+            mode === "phone_password"
+              ? "border border-[var(--border-amber)] bg-[var(--bg-elevated)] text-[var(--accent-amber)]"
+              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          }`}
+        >
+          <Phone className="h-3.5 w-3.5" />
+          <span>SĐT + MK</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setMode("phone_otp");
+            setOtpSent(false);
+            setError(null);
+          }}
+          className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+            mode === "phone_otp"
+              ? "border border-[var(--border-amber)] bg-[var(--bg-elevated)] text-[var(--accent-amber)]"
+              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          }`}
+        >
+          <KeyRound className="h-3.5 w-3.5" />
+          <span>SĐT + OTP</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setMode("email");
+            setOtpSent(false);
+            setError(null);
+          }}
+          className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+            mode === "email"
+              ? "border border-[var(--border-amber)] bg-[var(--bg-elevated)] text-[var(--accent-amber)]"
+              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          }`}
+        >
+          <Mail className="h-3.5 w-3.5" />
+          <span>Email</span>
+        </button>
+      </div>
+
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+        <div>
+          <label
+            htmlFor="login-identifier"
+            className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
           >
-            <KeyRound className="h-3.5 w-3.5" />
-            <span>SĐT + OTP</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode("email");
-              setOtpSent(false);
-              setError(null);
-            }}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
-              mode === "email"
-                ? "border border-[var(--border-amber)] bg-[var(--bg-elevated)] text-[var(--accent-amber)]"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            <Mail className="h-3.5 w-3.5" />
-            <span>Email</span>
-          </button>
+            {mode === "email" ? "Email tài khoản" : "Số điện thoại (tự chuẩn hóa +84)"}
+          </label>
+          <input
+            id="login-identifier"
+            type={mode === "email" ? "email" : "tel"}
+            required
+            value={identifier}
+            onChange={(e) => setIdentifier(e.target.value)}
+            placeholder={mode === "email" ? "ban@example.com" : "0912345678 hoặc +84912345678"}
+            className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-input)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-amber)] focus:outline-none"
+          />
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+        {mode !== "phone_otp" ? (
           <div>
             <label
-              htmlFor="login-identifier"
+              htmlFor="login-password"
               className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
             >
-              {mode === "email" ? "Email tài khoản" : "Số điện thoại (tự chuẩn hóa +84)"}
+              Mật khẩu
             </label>
             <input
-              id="login-identifier"
-              type={mode === "email" ? "email" : "tel"}
+              id="login-password"
+              type="password"
               required
-              value={identifier}
-              onChange={(e) => setIdentifier(e.target.value)}
-              placeholder={mode === "email" ? "ban@example.com" : "0912345678 hoặc +84912345678"}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Nhập mật khẩu tài khoản"
               className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-input)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-amber)] focus:outline-none"
             />
           </div>
+        ) : otpSent ? (
+          <div>
+            <label
+              htmlFor="login-otp"
+              className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
+            >
+              Mã xác minh SMS OTP
+            </label>
+            <input
+              id="login-otp"
+              type="text"
+              required
+              value={otpCode}
+              onChange={(e) => setOtpCode(e.target.value)}
+              placeholder="Nhập mã 6 số"
+              className="font-mono-code w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-input)] px-3.5 py-2.5 text-sm tracking-widest text-[var(--text-primary)] focus:border-[var(--accent-amber)] focus:outline-none"
+            />
+          </div>
+        ) : null}
 
-          {mode !== "phone_otp" ? (
-            <div>
-              <label
-                htmlFor="login-password"
-                className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
-              >
-                Mật khẩu
-              </label>
-              <input
-                id="login-password"
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Nhập mật khẩu tài khoản"
-                className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-input)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-amber)] focus:outline-none"
-              />
-            </div>
-          ) : otpSent ? (
-            <div>
-              <label
-                htmlFor="login-otp"
-                className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]"
-              >
-                Mã xác minh SMS OTP
-              </label>
-              <input
-                id="login-otp"
-                type="text"
-                required
-                value={otpCode}
-                onChange={(e) => setOtpCode(e.target.value)}
-                placeholder="Nhập mã 6 số"
-                className="font-mono-code w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-input)] px-3.5 py-2.5 text-sm tracking-widest text-[var(--text-primary)] focus:border-[var(--accent-amber)] focus:outline-none"
-              />
-            </div>
-          ) : null}
+        {info ? (
+          <div className="rounded-xl border border-[var(--border-amber)] bg-[var(--accent-amber-soft)] px-3.5 py-2.5 text-xs text-[var(--accent-amber)]">
+            {info}
+          </div>
+        ) : null}
 
-          {info ? (
-            <div className="rounded-xl border border-[var(--border-amber)] bg-[var(--accent-amber-soft)] px-3.5 py-2.5 text-xs text-[var(--accent-amber)]">
-              {info}
-            </div>
-          ) : null}
+        {error ? (
+          <div className="rounded-xl border border-red-500/35 bg-[var(--danger-soft)] px-3.5 py-2.5 text-xs text-[var(--danger)]">
+            {error}
+          </div>
+        ) : null}
 
-          {error ? (
-            <div className="rounded-xl border border-red-500/35 bg-[var(--danger-soft)] px-3.5 py-2.5 text-xs text-[var(--danger)]">
-              {error}
-            </div>
-          ) : null}
+        <button
+          type="submit"
+          disabled={loading || !hasApiKey}
+          className="w-full rounded-xl bg-[var(--accent-amber)] py-2.5 text-sm font-bold text-[var(--accent-ink)] transition hover:bg-[var(--accent-amber-hover)] disabled:cursor-not-allowed disabled:bg-[var(--bg-elevated)] disabled:text-[var(--text-muted)]"
+        >
+          {loading
+            ? "Đang xử lý..."
+            : !hasApiKey
+              ? "Cần thiết lập API Key trước"
+              : mode === "phone_otp" && !otpSent
+                ? "Gửi mã SMS OTP"
+                : "Đăng nhập"}
+        </button>
+      </form>
 
-          <button
-            type="submit"
-            disabled={loading || !hasApiKey}
-            className="w-full rounded-xl bg-[var(--accent-amber)] py-2.5 text-sm font-bold text-[var(--accent-ink)] transition hover:bg-[var(--accent-amber-hover)] disabled:cursor-not-allowed disabled:bg-[var(--bg-elevated)] disabled:text-[var(--text-muted)]"
-          >
-            {loading
-              ? "Đang xử lý..."
-              : !hasApiKey
-                ? "Cần thiết lập API Key trước"
-                : mode === "phone_otp" && !otpSent
-                  ? "Gửi mã SMS OTP"
-                  : "Đăng nhập"}
-          </button>
-        </form>
-
-        <div className="mt-5 flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70 px-3 py-2.5 text-[11px] text-[var(--text-muted)]">
-          <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--success)]" />
-          <span>
-            Kết nối trực tiếp từ máy bạn tới Firebase & API — 100% cục bộ, không qua máy chủ trung
-            gian.
-          </span>
-        </div>
+      <div className="mt-5 flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70 px-3 py-2.5 text-[11px] text-[var(--text-muted)]">
+        <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--success)]" />
+        <span>
+          {isAddAccount
+            ? "Tài khoản cũ vẫn được giữ an toàn và mã hóa riêng biệt (DPAPI / Keyring)."
+            : "Kết nối trực tiếp từ máy bạn tới Firebase & API — 100% cục bộ, không qua máy chủ trung gian."}
+        </span>
       </div>
+    </div>
+  );
+
+  if (isAddAccount) {
+    return cardContent;
+  }
+
+  return (
+    <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[var(--bg-canvas)] p-4">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(255,184,0,0.08),transparent_58%)]"
+      />
+      <div className="relative z-10 w-full max-w-md">{cardContent}</div>
     </div>
   );
 }
