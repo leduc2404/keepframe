@@ -25,7 +25,7 @@
   <a href="./docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="./docs/PROTOCOL.md">Protocol</a> ·
   <a href="./docs/SETUP_API_KEY.md">API Key Setup</a> ·
-  <a href="https://github.com/leduc2404/keepframe/releases/latest">Download v2.0.0</a>
+  <a href="https://github.com/leduc2404/keepframe/releases/latest">Download v2.0.1</a>
 </p>
 
 ---

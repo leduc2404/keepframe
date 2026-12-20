@@ -1,6 +1,6 @@
 [package]
 name = "keepframe-desktop"
-version = "2.0.0"
+version = "2.0.1"
 description = "Keepframe — Native Desktop Client & Desktop-Pinned Widget (Windows & Ubuntu/Linux)"
 authors = ["Lê Đức <https://leducisme.cv>"]
 edition = "2021"
@@ -43,3 +43,9 @@ winreg = "0.55"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 notify-rust = { version = "4", default-features = false, features = ["zbus"] }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
+strip = "symbols"

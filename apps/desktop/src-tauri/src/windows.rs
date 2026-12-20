@@ -2,7 +2,10 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, Position, Size, State, WebviewWindow};
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Position, Size, State,
+    WebviewWindow,
+};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct WidgetPosition {
@@ -664,6 +667,7 @@ mod linux_desktop {
                             let _ = win.show();
                             let _ = win.unminimize();
                             let _ = win.set_focus();
+                            let _ = app.emit_to("main", "app:main-visibility", true);
                         }
                     }
                 }
@@ -827,6 +831,7 @@ pub fn show_main_window(app: AppHandle) -> Result<(), String> {
         win.show().map_err(|e| e.to_string())?;
         win.unminimize().map_err(|e| e.to_string())?;
         win.set_focus().map_err(|e| e.to_string())?;
+        let _ = app.emit_to("main", "app:main-visibility", true);
     }
     Ok(())
 }
@@ -835,6 +840,7 @@ pub fn show_main_window(app: AppHandle) -> Result<(), String> {
 pub fn hide_main_window(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
         win.hide().map_err(|e| e.to_string())?;
+        let _ = app.emit_to("main", "app:main-visibility", false);
     }
     Ok(())
 }

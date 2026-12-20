@@ -66,25 +66,39 @@ h3,
   box-shadow: var(--surface-sheen), var(--shadow-modal);
 }
 
-/* Shimmer placeholder for media loading & skeleton states */
+/* Shimmer placeholder for media loading & skeleton states (compositor-only transform, zero CPU paint) */
 @keyframes kfShimmer {
   0% {
-    background-position: -220% 0;
+    transform: translate3d(-100%, 0, 0);
   }
   100% {
-    background-position: 220% 0;
+    transform: translate3d(100%, 0, 0);
   }
 }
 
 .kf-shimmer {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--bg-elevated);
+}
+
+.kf-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
   background: linear-gradient(
     110deg,
-    var(--bg-elevated) 28%,
-    rgba(255, 255, 255, 0.065) 48%,
-    var(--bg-elevated) 68%
+    transparent 24%,
+    rgba(255, 255, 255, 0.07) 48%,
+    transparent 72%
   );
-  background-size: 240% 100%;
   animation: kfShimmer 1.45s cubic-bezier(0.25, 0.1, 0.25, 1) infinite;
+}
+
+/* Offscreen grid card virtualization: skip layout/paint/GPU tiles outside viewport */
+.kf-grid-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
 }
 
 @keyframes locketModalIn {
@@ -156,7 +170,7 @@ h3,
   animation: kfAperturePulse 1.8s ease-in-out infinite;
 }
 
-/* Noel Ấm Áp — Gentle GPU-composited snowfall & fairy lights */
+/* Noel Ấm Áp — Lightweight pure-transform snowfall (auto-paused when hidden/unfocused) */
 @keyframes kfSnowFall {
   0% {
     transform: translate3d(0, -12px, 0);
@@ -173,7 +187,6 @@ h3,
   animation-name: kfSnowFall;
   animation-timing-function: linear;
   animation-iteration-count: infinite;
-  will-change: transform;
 }
 
 @keyframes kfSnowDriftTop {
@@ -182,13 +195,13 @@ h3,
     opacity: 0;
   }
   15% {
-    opacity: 0.34;
+    opacity: 0.32;
   }
   85% {
-    opacity: 0.24;
+    opacity: 0.22;
   }
   100% {
-    transform: translate3d(12px, 72px, 0);
+    transform: translate3d(12px, 68px, 0);
     opacity: 0;
   }
 }
@@ -197,90 +210,14 @@ h3,
   animation-name: kfSnowDriftTop;
   animation-timing-function: ease-in-out;
   animation-iteration-count: infinite;
-  will-change: transform, opacity;
 }
 
-@keyframes kfFairyGlow {
-  0%,
-  100% {
-    opacity: 0.42;
-    transform: scale(0.95);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.06);
-  }
-}
-
-.kf-fairy-bulb {
-  animation: kfFairyGlow 4.8s ease-in-out infinite;
-  transform-origin: center;
-}
-
-@keyframes kfWidgetSnowFall {
-  0% {
-    transform: translate3d(0, -10px, 0);
-    opacity: 0;
-  }
-  12% {
-    opacity: var(--flake-op, 0.34);
-  }
-  50% {
-    transform: translate3d(var(--snow-drift, 8px), 170px, 0);
-    opacity: var(--flake-op, 0.34);
-  }
-  88% {
-    opacity: calc(var(--flake-op, 0.34) * 0.72);
-  }
-  100% {
-    transform: translate3d(calc(var(--snow-drift, 8px) * -0.45), 370px, 0);
-    opacity: 0;
-  }
-}
-
-.kf-widget-flake {
-  animation-name: kfWidgetSnowFall;
-  animation-timing-function: linear;
-  animation-iteration-count: infinite;
-  will-change: transform, opacity;
-}
-
-/* Subtle evergreen frost aura on elevated surfaces & modals in Noel mode */
-[data-theme="noel"] .kf-surface {
-  box-shadow: inset 0 1px 0 rgba(228, 241, 255, 0.12), 0 12px 30px -14px rgba(3, 10, 8, 0.78);
-}
-
-[data-theme="noel"] .kf-floating {
-  border-color: rgba(222, 238, 252, 0.22);
-  box-shadow: inset 0 1px 0 rgba(235, 245, 255, 0.16), 0 28px 64px -16px rgba(2, 9, 7, 0.88);
-}
-
-@keyframes kfWidgetSnowFall {
-  0% {
-    transform: translate3d(0, -10px, 0);
-    opacity: 0;
-  }
-  12% {
-    opacity: var(--flake-op, 0.34);
-  }
-  50% {
-    transform: translate3d(var(--snow-drift, 8px), 170px, 0);
-    opacity: var(--flake-op, 0.34);
-  }
-  88% {
-    opacity: calc(var(--flake-op, 0.34) * 0.72);
-  }
-  100% {
-    transform: translate3d(calc(var(--snow-drift, 8px) * -0.45), 370px, 0);
-    opacity: 0;
-  }
-}
-
-.kf-widget-flake {
-  animation-name: kfWidgetSnowFall;
-  animation-timing-function: linear;
-  animation-iteration-count: infinite;
-  will-change: transform, opacity;
+/* Pause all continuous GPU animations when window is hidden, minimized, or unfocused */
+html.kf-anim-paused .kf-snowflake,
+html.kf-anim-paused .kf-snowflake-top,
+html.kf-anim-paused .kf-shimmer::after,
+html.kf-anim-paused .kf-aperture-pulse {
+  animation-play-state: paused !important;
 }
 
 /* Subtle evergreen frost aura on elevated surfaces & modals in Noel mode */

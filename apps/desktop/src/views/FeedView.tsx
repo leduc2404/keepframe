@@ -113,7 +113,7 @@ const MomentGridCard = memo(function MomentGridCard({
 
   return (
     <div
-      className={`group relative aspect-square w-full overflow-hidden rounded-2xl border bg-[var(--bg-surface)] transition duration-200 ${
+      className={`kf-grid-card group relative aspect-square w-full overflow-hidden rounded-2xl border bg-[var(--bg-surface)] transition duration-200 ${
         active
           ? "border-[var(--accent-amber)] ring-2 ring-[var(--accent-amber)]/45 shadow-[0_12px_30px_rgba(255,184,0,0.18)]"
           : "border-[var(--border-hairline)] hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:shadow-[0_12px_28px_rgba(0,0,0,0.45)]"
@@ -132,12 +132,12 @@ const MomentGridCard = memo(function MomentGridCard({
           />
         ) : null}
 
-        <span className="absolute left-2 top-2 rounded-full border border-white/10 bg-black/62 px-2 py-0.5 text-[11px] font-medium text-white/92 backdrop-blur-md tabular-nums">
+        <span className="absolute left-2 top-2 rounded-full border border-white/10 bg-black/74 px-2 py-0.5 text-[11px] font-medium text-white/92 tabular-nums">
           {relative}
         </span>
 
         {m.videoUrl ? (
-          <span className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white backdrop-blur-md transition group-hover:opacity-0">
+          <span className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full border border-white/15 bg-black/76 text-white transition group-hover:opacity-0">
             <Play className="h-3 w-3 fill-current" />
           </span>
         ) : null}
@@ -157,7 +157,7 @@ const MomentGridCard = memo(function MomentGridCard({
           onClick={() => onQuickHeart(m)}
           aria-label="Thả tim nhanh"
           title="Thả tim ❤️"
-          className="flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-black/72 text-white backdrop-blur-md transition hover:scale-105 hover:border-[var(--accent-amber)] hover:text-[var(--accent-amber)]"
+          className="flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-black/78 text-white transition hover:scale-105 hover:border-[var(--accent-amber)] hover:text-[var(--accent-amber)]"
         >
           <Heart className="h-3.5 w-3.5" />
         </button>
@@ -166,7 +166,7 @@ const MomentGridCard = memo(function MomentGridCard({
           onClick={() => onQuickSave(m)}
           aria-label="Lưu ảnh hoặc video về máy"
           title="Lưu về máy"
-          className="flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-black/72 text-white backdrop-blur-md transition hover:scale-105 hover:border-[var(--accent-amber)] hover:text-[var(--accent-amber)]"
+          className="flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-black/78 text-white transition hover:scale-105 hover:border-[var(--accent-amber)] hover:text-[var(--accent-amber)]"
         >
           <Download className="h-3.5 w-3.5" />
         </button>
@@ -263,7 +263,7 @@ function MomentMediaFrame({
 
       {/* Top author & control bar */}
       <div className="absolute inset-x-3 top-3 z-20 flex items-center justify-between gap-2">
-        <div className="inline-flex min-w-0 items-center gap-2 rounded-full border border-white/15 bg-black/65 px-2.5 py-1 backdrop-blur-md">
+        <div className="inline-flex min-w-0 items-center gap-2 rounded-full border border-white/15 bg-black/78 px-2.5 py-1">
           {safeAuthorAvatar ? (
             <img
               src={safeAuthorAvatar}
@@ -284,7 +284,7 @@ function MomentMediaFrame({
 
         <div className="flex shrink-0 items-center gap-1.5">
           {positionLabel ? (
-            <span className="rounded-full border border-white/15 bg-black/65 px-2 py-0.5 font-mono-code text-[11px] font-medium text-white/90 backdrop-blur-md tabular-nums">
+            <span className="rounded-full border border-white/15 bg-black/78 px-2 py-0.5 font-mono-code text-[11px] font-medium text-white/90 tabular-nums">
               {positionLabel}
             </span>
           ) : null}
@@ -295,7 +295,7 @@ function MomentMediaFrame({
               onClick={onToggleMute}
               aria-label={muted ? "Bật âm thanh" : "Tắt âm thanh"}
               title={muted ? "Bật âm thanh (M)" : "Tắt âm thanh (M)"}
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white backdrop-blur-md transition hover:bg-black/85"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-black/78 text-white transition hover:bg-black/92"
             >
               {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
             </button>
@@ -305,7 +305,7 @@ function MomentMediaFrame({
               onClick={toggleZoom}
               aria-label={zoomed ? "Thu nhỏ ảnh" : "Phóng to chi tiết ảnh"}
               title={zoomed ? "Thu nhỏ ảnh" : "Phóng to ảnh (1.75×)"}
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white backdrop-blur-md transition hover:border-[var(--accent-amber)] hover:text-[var(--accent-amber)]"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-black/78 text-white transition hover:border-[var(--accent-amber)] hover:text-[var(--accent-amber)]"
             >
               {zoomed ? <ZoomOut className="h-3.5 w-3.5" /> : <ZoomIn className="h-3.5 w-3.5" />}
             </button>
@@ -317,7 +317,7 @@ function MomentMediaFrame({
               onClick={onOpenLightbox}
               aria-label="Phóng to ảnh hoặc video"
               title="Mở rạp xem ảnh toàn màn hình"
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white backdrop-blur-md transition hover:border-[var(--accent-amber)] hover:text-[var(--accent-amber)]"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-black/78 text-white transition hover:border-[var(--accent-amber)] hover:text-[var(--accent-amber)]"
             >
               <Maximize2 className="h-3.5 w-3.5" />
             </button>
@@ -336,7 +336,7 @@ function MomentMediaFrame({
         aria-label="Ảnh mới hơn"
         disabled={!canPrev}
         onClick={onPrev}
-        className="absolute left-2.5 top-1/2 z-20 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white backdrop-blur-md transition hover:scale-105 hover:bg-black/85 disabled:cursor-not-allowed disabled:opacity-25"
+        className="absolute left-2.5 top-1/2 z-20 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/72 text-white transition hover:scale-105 hover:bg-black/90 disabled:cursor-not-allowed disabled:opacity-25"
       >
         <ChevronLeft className="h-4 w-4" />
       </button>
@@ -345,7 +345,7 @@ function MomentMediaFrame({
         aria-label="Ảnh tiếp theo"
         disabled={!canNext}
         onClick={onNext}
-        className="absolute right-2.5 top-1/2 z-20 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white backdrop-blur-md transition hover:scale-105 hover:bg-black/85 disabled:cursor-not-allowed disabled:opacity-25"
+        className="absolute right-2.5 top-1/2 z-20 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-black/72 text-white transition hover:scale-105 hover:bg-black/90 disabled:cursor-not-allowed disabled:opacity-25"
       >
         <ChevronRight className="h-4 w-4" />
       </button>
@@ -364,7 +364,7 @@ function MomentMediaFrame({
           alt=""
           showShimmer={false}
           wrapperClassName="pointer-events-none !absolute inset-0"
-          className="h-full w-full scale-125 object-cover opacity-32 blur-3xl saturate-150"
+          className="h-full w-full scale-125 object-cover opacity-32 blur-2xl saturate-150"
         />
       ) : null}
       <div
@@ -897,6 +897,31 @@ export function FeedView({ initialFriendUid = null, isActive = true }: FeedViewP
     selectedFriendUid,
   ]);
 
+  // Pause active Feed video whenever tab is hidden, window is minimized/tray-hidden, or unfocused
+  const activeVideoUrl = activeMoment?.videoUrl ?? null;
+  useEffect(() => {
+    if (!activeVideoUrl) return;
+    const syncPlayback = () => {
+      const vid = videoRef.current;
+      if (!vid) return;
+      const shouldPause = !isActive || document.hidden || !document.hasFocus();
+      if (shouldPause) {
+        vid.pause();
+      } else {
+        void vid.play().catch(() => undefined);
+      }
+    };
+    syncPlayback();
+    window.addEventListener("blur", syncPlayback);
+    window.addEventListener("focus", syncPlayback);
+    document.addEventListener("visibilitychange", syncPlayback);
+    return () => {
+      window.removeEventListener("blur", syncPlayback);
+      window.removeEventListener("focus", syncPlayback);
+      document.removeEventListener("visibilitychange", syncPlayback);
+    };
+  }, [isActive, activeVideoUrl]);
+
   // Predictive adjacent-frame prefetching for 0ms arrow-key transitions
   useEffect(() => {
     if (!isActive || filteredMoments.length === 0) return;
@@ -1347,7 +1372,7 @@ export function FeedView({ initialFriendUid = null, isActive = true }: FeedViewP
               type="button"
               onClick={() => scrollFilterBy(-320)}
               aria-label="Cuộn danh sách bạn bè sang trái"
-              className="pointer-events-auto absolute left-0.5 top-[28px] flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-[var(--bg-floating)]/95 text-[var(--text-primary)] opacity-85 shadow-lg backdrop-blur-md transition hover:scale-105 hover:border-[var(--border-amber)] hover:text-[var(--accent-amber)] hover:opacity-100"
+              className="pointer-events-auto absolute left-0.5 top-[28px] flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-[var(--bg-floating)]/96 text-[var(--text-primary)] opacity-90 shadow-lg transition hover:scale-105 hover:border-[var(--border-amber)] hover:text-[var(--accent-amber)] hover:opacity-100"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -1361,7 +1386,7 @@ export function FeedView({ initialFriendUid = null, isActive = true }: FeedViewP
               type="button"
               onClick={() => scrollFilterBy(320)}
               aria-label="Cuộn danh sách bạn bè sang phải"
-              className="pointer-events-auto absolute right-0.5 top-[28px] flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-[var(--bg-floating)]/95 text-[var(--text-primary)] opacity-90 shadow-lg backdrop-blur-md transition hover:scale-105 hover:border-[var(--border-amber)] hover:text-[var(--accent-amber)] hover:opacity-100"
+              className="pointer-events-auto absolute right-0.5 top-[28px] flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-[var(--bg-floating)]/96 text-[var(--text-primary)] opacity-92 shadow-lg transition hover:scale-105 hover:border-[var(--border-amber)] hover:text-[var(--accent-amber)] hover:opacity-100"
             >
               <ChevronRight className="h-4 w-4" />
             </button>

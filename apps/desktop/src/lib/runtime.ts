@@ -524,8 +524,8 @@ export async function updateTrayAccountTooltip(label: string | null): Promise<vo
 export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
   if (!isTauriRuntime()) {
     return {
-      currentVersion: "2.0.0",
-      latestVersion: "2.0.0",
+      currentVersion: "2.0.1",
+      latestVersion: "2.0.1",
       hasUpdate: false,
       releaseUrl: "https://github.com/leduc2404/keepframe/releases",
       releaseNotes: "",

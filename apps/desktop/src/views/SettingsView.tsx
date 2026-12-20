@@ -1326,7 +1326,7 @@ export function SettingsView() {
                       Cập nhật Keepframe tự động
                     </span>
                     <span className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-0.5 font-mono-code text-xs text-[var(--text-secondary)]">
-                      v{updateInfo?.currentVersion ?? "2.0.0"}
+                      v{updateInfo?.currentVersion ?? "2.0.1"}
                     </span>
                     {updateInfo?.hasUpdate ? (
                       <span className="rounded-full border border-[var(--border-amber)] bg-[var(--accent-amber-soft)] px-2.5 py-0.5 text-xs font-bold text-[var(--accent-amber)]">

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import {
   ensureMediaCached,
   isMediaAlreadyWarm,
@@ -24,7 +24,7 @@ export interface SmartMediaImageProps {
  * - Smoothly reveals uncached remote images with an Obsidian shimmer placeholder.
  * - Triggers single-flight background disk caching for future 0ms reopens.
  */
-export function SmartMediaImage({
+export const SmartMediaImage = memo(function SmartMediaImage({
   src,
   alt,
   className = "",
@@ -93,4 +93,4 @@ export function SmartMediaImage({
       />
     </span>
   );
-}
+});

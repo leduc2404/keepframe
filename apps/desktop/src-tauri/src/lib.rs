@@ -8,7 +8,7 @@ mod updater;
 mod windows;
 mod ws;
 
-use tauri::{Manager, WindowEvent};
+use tauri::{Emitter, Manager, WindowEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -36,6 +36,7 @@ pub fn run() {
             if std::env::args().any(|a| a == "--background") {
                 if let Some(main_win) = app.get_webview_window("main") {
                     let _ = main_win.hide();
+                    let _ = app.emit_to("main", "app:main-visibility", false);
                 }
                 if let Some(widget_win) = app.get_webview_window("widget") {
                     let _ = widget_win.show();
@@ -49,6 +50,7 @@ pub fn run() {
                 if window.label() == "main" {
                     api.prevent_close();
                     let _ = window.hide();
+                    let _ = window.app_handle().emit_to("main", "app:main-visibility", false);
                 } else if window.label() == "widget" {
                     api.prevent_close();
                     let state = window.app_handle().state::<windows::WidgetState>();

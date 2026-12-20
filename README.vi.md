@@ -25,7 +25,7 @@
   <a href="./docs/ARCHITECTURE.md">Kiến trúc</a> ·
   <a href="./docs/PROTOCOL.md">Giao thức</a> ·
   <a href="./docs/SETUP_API_KEY.md">Hướng dẫn lấy API Key</a> ·
-  <a href="https://github.com/leduc2404/keepframe/releases/latest">Tải bản v2.0.0</a>
+  <a href="https://github.com/leduc2404/keepframe/releases/latest">Tải bản v2.0.1</a>
 </p>
 
 ---

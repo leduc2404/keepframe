@@ -707,7 +707,7 @@ export function StudioView({ onPosted }: { onPosted: () => void }) {
                 }}
                 aria-label="Xóa ảnh hoặc video đang soạn"
                 title="Bỏ media hiện tại"
-                className="absolute right-3 top-3 z-20 flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-black/65 text-white backdrop-blur-md transition hover:bg-black/85"
+                className="absolute right-3 top-3 z-20 flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-black/78 text-white transition hover:bg-black/92"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -715,7 +715,7 @@ export function StudioView({ onPosted }: { onPosted: () => void }) {
 
             {/* Pan hint badge for still photos */}
             {draft?.kind === "image" && canPanImage && !draggingCrop ? (
-              <div className="pointer-events-none absolute left-3 top-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/62 px-2.5 py-1 text-[11px] font-medium text-white/90 backdrop-blur-md">
+              <div className="pointer-events-none absolute left-3 top-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/78 px-2.5 py-1 text-[11px] font-medium text-white/90">
                 <Move className="h-3 w-3 text-[var(--accent-amber)]" />
                 <span>Kéo để căn khung</span>
               </div>

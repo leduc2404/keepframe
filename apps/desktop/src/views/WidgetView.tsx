@@ -27,7 +27,6 @@ import {
   NoelSnowflakeMark,
   NoelWidgetFrostCorners,
   NoelWidgetLights,
-  NoelWidgetSnow,
 } from "../components/NoelDecorations.tsx";
 import { OverlayPill } from "../components/OverlayPill.tsx";
 import { SmartMediaImage } from "../components/SmartMediaImage.tsx";
@@ -92,6 +91,7 @@ export function WidgetView() {
   const reactTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const replyInputRef = useRef<HTMLInputElement | null>(null);
+  const widgetVideoRef = useRef<HTMLVideoElement | null>(null);
   const wheelCooldownRef = useRef(0);
   const prevScopeRef = useRef<string | null>(null);
   const fetchedPinnedScopeRef = useRef<string | null>(null);
@@ -246,11 +246,36 @@ export function WidgetView() {
       })()
     : "";
 
-  // Auto-Slideshow timer (pauses smoothly on hover, unmuted video, reply typing, or open Control Center)
+  // Track document visibility to freeze video & slideshow completely when hidden/locked
+  const [docHidden, setDocHidden] = useState<boolean>(() =>
+    typeof document !== "undefined" ? document.hidden : false,
+  );
+  useEffect(() => {
+    const syncVisibility = () => {
+      const hidden = document.hidden;
+      setDocHidden(hidden);
+      document.documentElement.classList.toggle("kf-anim-paused", hidden);
+      const vid = widgetVideoRef.current;
+      if (vid && hidden) {
+        vid.pause();
+      }
+    };
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", syncVisibility);
+      document.documentElement.classList.remove("kf-anim-paused");
+    };
+  }, []);
+
+  const shouldPlayWidgetVideo = Boolean(safeVideoUrl && hovered && !docHidden && !controlsOpen);
+
+  // Auto-Slideshow timer (pauses smoothly on hover, hidden display, unmuted video, reply typing, or open Control Center)
   useEffect(() => {
     const sec = settings.widgetSlideshowSec;
     if (
       sec <= 0 ||
+      docHidden ||
       visibleMoments.length <= 1 ||
       hovered ||
       replyOpen ||
@@ -265,6 +290,7 @@ export function WidgetView() {
     return () => window.clearInterval(timer);
   }, [
     settings.widgetSlideshowSec,
+    docHidden,
     visibleMoments.length,
     hovered,
     replyOpen,
@@ -448,6 +474,8 @@ export function WidgetView() {
               src={ambientBackdrop}
               alt=""
               aria-hidden="true"
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-50 blur-2xl saturate-150"
             />
@@ -486,10 +514,9 @@ export function WidgetView() {
                     : "h-full w-full"
               }`}
             >
-              {/* Snowglobe Ambient Micro-Snowfall, Fairy Garland & Frosted Corners */}
+              {/* Static Frost Corners & Warm Candlelight Garland (0 frames/sec GPU cost on transparent DWM window) */}
               {isNoel ? (
                 <>
-                  <NoelWidgetSnow />
                   <NoelWidgetLights />
                   <NoelWidgetFrostCorners />
                 </>
@@ -517,17 +544,52 @@ export function WidgetView() {
               ) : active ? (
                 <>
                   {safeVideoUrl ? (
-                    <video
-                      key={active.momentUid}
-                      src={safeVideoUrl}
-                      poster={safePosterUrl ?? undefined}
-                      autoPlay
-                      loop
-                      muted={muted}
-                      playsInline
-                      onDoubleClick={() => void handleOpenActiveInMain()}
-                      className="h-full w-full object-cover"
-                    />
+                    shouldPlayWidgetVideo ? (
+                      <video
+                        ref={widgetVideoRef}
+                        key={active.momentUid}
+                        src={safeVideoUrl}
+                        poster={safePosterUrl ?? undefined}
+                        autoPlay
+                        loop
+                        muted={muted}
+                        playsInline
+                        onDoubleClick={() => void handleOpenActiveInMain()}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div
+                        onDoubleClick={() => void handleOpenActiveInMain()}
+                        className="relative h-full w-full"
+                      >
+                        {(safePosterUrl ?? safeImageUrl) ? (
+                          <SmartMediaImage
+                            src={safePosterUrl ?? safeImageUrl}
+                            alt={active.caption || "Locket video preview"}
+                            priority
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <video
+                            key={active.momentUid}
+                            src={safeVideoUrl}
+                            preload="metadata"
+                            muted
+                            playsInline
+                            className="h-full w-full object-cover"
+                          />
+                        )}
+                        {/* Crisp static Play indicator — signals video without waking GPU decoder when idle */}
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
+                        >
+                          <span className="flex h-11 w-11 items-center justify-center rounded-full border border-white/25 bg-black/68 text-white shadow-[0_6px_20px_rgba(0,0,0,0.55)]">
+                            <Play className="ml-0.5 h-5 w-5 fill-current" />
+                          </span>
+                        </div>
+                      </div>
+                    )
                   ) : safeImageUrl ? (
                     <div
                       onDoubleClick={() => void handleOpenActiveInMain()}
@@ -583,12 +645,14 @@ export function WidgetView() {
               ) : (
                 <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
                   <div className="relative">
-                    <KeepframeLogo className="h-9 w-9 animate-pulse" />
+                    <KeepframeLogo
+                      className={`h-9 w-9 ${feedLoading ? "kf-aperture-pulse" : ""}`}
+                    />
                     {isNoel ? (
                       <NoelSantaHat className="absolute -right-[7px] -top-[9px] h-5 w-6 rotate-[15deg]" />
                     ) : null}
                   </div>
-                  <span>Đang tải Locket...</span>
+                  <span>{feedLoading ? "Đang tải Locket..." : "Chưa có khoảnh khắc"}</span>
                 </div>
               )}
 
@@ -632,14 +696,14 @@ export function WidgetView() {
                         ? "Đang ghim VIP — nhấn để đổi tùy chỉnh Widget"
                         : "Nhấn để mở tùy chỉnh Widget & Ghim VIP"
                     }
-                    className={`flex min-w-0 items-center gap-2 rounded-full border py-1 pl-1 pr-2.5 text-left backdrop-blur-md shadow-md transition ${
+                    className={`flex min-w-0 items-center gap-2 rounded-full border py-1 pl-1 pr-2.5 text-left shadow-md transition ${
                       pinnedFriendUid
                         ? isNoel
-                          ? "border-[var(--border-amber)] bg-[#0c1714]/76"
-                          : "border-[var(--border-amber)] bg-black/68"
+                          ? "border-[var(--border-amber)] bg-[#0c1714]/86"
+                          : "border-[var(--border-amber)] bg-black/78"
                         : isNoel
-                          ? "border-[rgba(224,240,255,0.24)] bg-[#0c1714]/68 hover:border-[rgba(224,240,255,0.4)]"
-                          : "border-white/15 bg-black/55 hover:border-white/30"
+                          ? "border-[rgba(224,240,255,0.24)] bg-[#0c1714]/82 hover:border-[rgba(224,240,255,0.4)]"
+                          : "border-white/15 bg-black/74 hover:border-white/30"
                     }`}
                   >
                     <div className="relative shrink-0">
@@ -698,7 +762,7 @@ export function WidgetView() {
                 ) : (
                   <div
                     {...dragProps}
-                    className="flex items-center gap-1 rounded-full border border-white/15 bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white/85 backdrop-blur-md tabular-nums"
+                    className="flex items-center gap-1 rounded-full border border-white/15 bg-black/74 px-2 py-0.5 text-[10px] font-medium text-white/85 tabular-nums"
                   >
                     {pinnedFriendUid ? (
                       <Pin className="h-2.5 w-2.5 text-[var(--accent-amber)]" />
@@ -713,10 +777,10 @@ export function WidgetView() {
 
                 {/* Compact Top Action Pill (max 4 primary buttons — Zen auto-hide) */}
                 <div
-                  className={`flex shrink-0 items-center gap-0.5 rounded-full border p-1 backdrop-blur-md transition-opacity duration-200 ${
+                  className={`flex shrink-0 items-center gap-0.5 rounded-full border p-1 transition-opacity duration-200 ${
                     isNoel
-                      ? "border-[rgba(224,240,255,0.24)] bg-[#0c1714]/70"
-                      : "border-white/15 bg-black/58"
+                      ? "border-[rgba(224,240,255,0.24)] bg-[#0c1714]/84"
+                      : "border-white/15 bg-black/74"
                   } ${zenRevealClass}`}
                 >
                   {safeVideoUrl ? (
@@ -789,10 +853,10 @@ export function WidgetView() {
                   {replyOpen && !isOwnMoment ? (
                     <form
                       onSubmit={(e) => void handleSendInlineReply(e)}
-                      className={`locket-modal-in flex items-center gap-1.5 rounded-full border py-1 pl-3 pr-1 backdrop-blur-md shadow-xl transition focus-within:border-[var(--border-amber)] focus-within:shadow-[0_0_0_1px_rgba(245,185,66,0.34)] ${
+                      className={`locket-modal-in flex items-center gap-1.5 rounded-full border py-1 pl-3 pr-1 shadow-xl transition focus-within:border-[var(--border-amber)] focus-within:shadow-[0_0_0_1px_rgba(245,185,66,0.34)] ${
                         isNoel
-                          ? "border-[rgba(224,240,255,0.28)] bg-[#0c1714]/88"
-                          : "border-white/25 bg-black/84"
+                          ? "border-[rgba(224,240,255,0.28)] bg-[#0c1714]/92"
+                          : "border-white/25 bg-black/88"
                       }`}
                     >
                       <input
@@ -822,10 +886,10 @@ export function WidgetView() {
                     </form>
                   ) : (
                     <div
-                      className={`flex items-center justify-between gap-1 rounded-full border px-1.5 py-1 backdrop-blur-md shadow-lg ${
+                      className={`flex items-center justify-between gap-1 rounded-full border px-1.5 py-1 shadow-lg ${
                         isNoel
-                          ? "border-[rgba(224,240,255,0.24)] bg-[#0c1714]/72"
-                          : "border-white/15 bg-black/65"
+                          ? "border-[rgba(224,240,255,0.24)] bg-[#0c1714]/84"
+                          : "border-white/15 bg-black/76"
                       }`}
                     >
                       <button
@@ -889,7 +953,7 @@ export function WidgetView() {
               {/* Compact Confirmation Toast */}
               {toastMsg ? (
                 <div className="locket-modal-in pointer-events-none absolute inset-x-4 top-14 z-30 flex justify-center">
-                  <span className="rounded-full border border-[var(--border-amber)] bg-black/85 px-3 py-1 text-[11px] font-semibold text-[var(--accent-amber)] backdrop-blur-md shadow-lg">
+                  <span className="rounded-full border border-[var(--border-amber)] bg-black/88 px-3 py-1 text-[11px] font-semibold text-[var(--accent-amber)] shadow-lg">
                     {toastMsg}
                   </span>
                 </div>

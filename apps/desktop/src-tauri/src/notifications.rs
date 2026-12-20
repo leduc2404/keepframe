@@ -217,6 +217,7 @@ pub async fn send_rich_notification(
                     let _ = win.show();
                     let _ = win.unminimize();
                     let _ = win.set_focus();
+                    let _ = app_handle.emit_to("main", "app:main-visibility", true);
                 }
                 let _ = app_handle.emit(
                     "locket:navigate-tab",

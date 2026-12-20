@@ -85,6 +85,44 @@ function DesktopRouter() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const widgetAutoOpenedRef = useRef(false);
 
+  // Pause all continuous CSS GPU animations when the main window is unfocused, minimized, or hidden to tray
+  useEffect(() => {
+    if (isWidget) return;
+    let trayHidden = false;
+    const syncPaused = () => {
+      const paused = trayHidden || document.hidden || !document.hasFocus();
+      document.documentElement.classList.toggle("kf-anim-paused", paused);
+    };
+    const onBlur = () => document.documentElement.classList.add("kf-anim-paused");
+    const onFocus = () => {
+      trayHidden = false;
+      syncPaused();
+    };
+    syncPaused();
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", syncPaused);
+
+    let disposed = false;
+    let unsubVis: (() => void) | undefined;
+    void subscribeAppEvent<boolean>("app:main-visibility", (visible) => {
+      trayHidden = !visible;
+      syncPaused();
+    }).then((fn) => {
+      if (disposed) fn();
+      else unsubVis = fn;
+    });
+
+    return () => {
+      disposed = true;
+      unsubVis?.();
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", syncPaused);
+      document.documentElement.classList.remove("kf-anim-paused");
+    };
+  }, [isWidget]);
+
   // Mount ChatView lazily on first visit, then keep it warm across tab switches (0ms resume)
   useEffect(() => {
     if (activeTab === "chat" && !chatMounted) {
@@ -240,7 +278,7 @@ function DesktopRouter() {
         {chatMounted ? (
           <div className={activeTab === "chat" ? "contents" : "hidden"}>
             <Suspense fallback={<ViewFallback />}>
-              <ChatView initialPeerUid={chatPeerUid} />
+              <ChatView initialPeerUid={chatPeerUid} isActive={activeTab === "chat"} />
             </Suspense>
           </div>
         ) : null}

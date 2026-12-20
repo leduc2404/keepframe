@@ -291,6 +291,7 @@ export function LocketProvider({ children }: { children: ReactNode }) {
   const uidRef = useRef<string | null>(null);
   const pollInFlightRef = useRef(false);
   const lastHiddenAtRef = useRef<number | null>(null);
+  const lastConvsFingerprintRef = useRef<string>("");
 
   momentsRef.current = moments;
   const feedExhausted = Boolean(exhaustedByKey.__all__);
@@ -1159,8 +1160,21 @@ export function LocketProvider({ children }: { children: ReactNode }) {
         }
 
         if (convs) {
-          setUnreadChatCount(countUnreadConversations(convs, uid));
-          void saveCachedConversations(uid, convs);
+          const nextUnread = countUnreadConversations(convs, uid);
+          setUnreadChatCount((prev) => (prev === nextUnread ? prev : nextUnread));
+
+          // Avoid redundant IndexedDB disk writes every poll tick when conversations haven't changed
+          const convsFingerprint = `${uid}:${convs.length}:${convs
+            .slice(0, 15)
+            .map(
+              (c) =>
+                `${c.conversationId}:${c.isRead ? 1 : 0}:${c.unreadCount}:${getLatestMessageFingerprint(c) ?? ""}`,
+            )
+            .join("|")}`;
+          if (convsFingerprint !== lastConvsFingerprintRef.current) {
+            lastConvsFingerprintRef.current = convsFingerprint;
+            void saveCachedConversations(uid, convs);
+          }
 
           for (const c of convs) {
             const fp = getLatestMessageFingerprint(c);

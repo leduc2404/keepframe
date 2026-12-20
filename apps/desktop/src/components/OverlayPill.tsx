@@ -165,14 +165,14 @@ export function OverlayPill({ overlays, caption, compact = false }: OverlayPillP
       ? `linear-gradient(135deg, ${safeColors[0]}, ${safeColors[1]})`
       : safeColors.length === 1
         ? safeColors[0]
-        : "rgba(12, 12, 16, 0.78)";
+        : "rgba(12, 12, 16, 0.84)";
 
   // 1. Dedicated Review Overlay (exact 5-star visual with zero duplicate "★5" tokens)
   const parsedReview = parseReviewOverlay(first, caption);
   if (parsedReview) {
     return (
       <div
-        className={`inline-flex max-w-[88%] items-center gap-1.5 rounded-full border border-white/20 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.48)] ${
+        className={`inline-flex max-w-[88%] items-center gap-1.5 rounded-full border border-white/20 shadow-[0_8px_24px_rgba(0,0,0,0.48)] ${
           compact ? "px-3 py-1 text-xs" : "px-4 py-1.5 text-sm"
         } font-medium leading-snug`}
         style={{
@@ -217,11 +217,11 @@ export function OverlayPill({ overlays, caption, compact = false }: OverlayPillP
     }
     return (
       <div
-        className={`inline-flex max-w-[88%] items-center gap-1.5 rounded-full border border-white/20 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.48)] ${
+        className={`inline-flex max-w-[88%] items-center gap-1.5 rounded-full border border-white/20 shadow-[0_8px_24px_rgba(0,0,0,0.48)] ${
           compact ? "px-3 py-1 text-xs" : "px-3.5 py-1.5 text-sm"
         } font-medium leading-snug`}
         style={{
-          background: "rgba(12, 12, 16, 0.78)",
+          background: "rgba(12, 12, 16, 0.84)",
           color: textColor,
         }}
       >
@@ -278,7 +278,7 @@ export function OverlayPill({ overlays, caption, compact = false }: OverlayPillP
 
   return (
     <div
-      className={`inline-flex max-w-[88%] items-center gap-1.5 rounded-full border border-white/20 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.48)] ${
+      className={`inline-flex max-w-[88%] items-center gap-1.5 rounded-full border border-white/20 shadow-[0_8px_24px_rgba(0,0,0,0.48)] ${
         compact ? "px-3 py-1 text-xs" : "px-4 py-1.5 text-sm"
       } font-medium leading-snug`}
       style={{

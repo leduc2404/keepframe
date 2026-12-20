@@ -48,6 +48,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                     let _ = win.show();
                     let _ = win.unminimize();
                     let _ = win.set_focus();
+                    let _ = app.emit_to("main", "app:main-visibility", true);
                 }
             }
             "toggle_widget" => {
@@ -73,6 +74,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                     let _ = win.show();
                     let _ = win.unminimize();
                     let _ = win.set_focus();
+                    let _ = app.emit_to("main", "app:main-visibility", true);
                 }
                 let _ = app.emit("app:check-updates", true);
             }
@@ -95,6 +97,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                     let _ = win.show();
                     let _ = win.unminimize();
                     let _ = win.set_focus();
+                    let _ = app.emit_to("main", "app:main-visibility", true);
                 }
             }
         });

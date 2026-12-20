@@ -2,6 +2,23 @@
 
 All notable changes to **Keepframe** will be documented in this file.
 
+## [2.0.1] - 2026-12-20
+
+### Performance & Battery Optimization
+- **Slashed Idle GPU (~70.9% → ~0–2%) & CPU (~19.2% → ~0–2%) across WebView2 Main + Widget:**
+  - Replaced continuous 60–144 FPS animated SVG `<g>` fairy lights (`NoelStringLights`, `NoelWidgetLights`) with crisp static warm radial-bokeh SVG accents.
+  - Removed falling snow from Desktop Widget 2.0 (`NoelWidgetSnow`) so the transparent DWM-composited widget draws **0 frames/sec** when idle while keeping frost corners, snowdrift cap, Santa hat, and warm fairy lights.
+  - Switched Desktop Widget video moments to a **static cached poster + Play badge** by default, playing `<video>` smoothly only on hover and pausing/returning to static poster when the cursor leaves or display locks.
+  - Eliminated expensive `backdrop-filter: blur(...)` readbacks over transparent DWM Widget overlays, 120–240 `FeedView` grid card overlays, `MomentMediaFrame` video controls, `RollcallView` cards, `StudioView` preview badges, and `ChatView` header/controls.
+  - Stripped `filter: blur()`, `box-shadow`, and `will-change` from Main window Noel snowflakes, trimmed flake density cleanly, and removed duplicate `@keyframes kfWidgetSnowFall` CSS.
+  - Converted `.kf-shimmer` skeleton loading from CPU-painted `background-position` to compositor-only `transform: translate3d(...)`.
+- **Background Power Saving & Window/Tab Lifecycle Throttling:**
+  - Added Rust `app:main-visibility` events across startup `--background`, System Tray hide, Tray/Notification/Single-instance restore, plus `visibilitychange` & `blur`/`focus` listeners to freeze all CSS animations (`html.kf-anim-paused`) and pause Feed `<video>` decoding whenever the window is hidden, minimized, or unfocused.
+  - Suspended `ChatView` per-conversation WebSocket & fallback polling while the Chat tab is inactive (background delta sync continues delivering unread badges and native desktop notifications).
+  - Fingerprinted conversation delta sync in `client-context.tsx` to avoid redundant IndexedDB writes when nothing changed.
+  - Added `content-visibility: auto` (`kf-grid-card`) offscreen virtualization on Feed grid cards, `React.memo` on `SmartMediaImage`, and a `1,200`-entry FIFO cap on in-memory URL caches (`media-cache.ts`) for flat RAM across multi-day tray sessions.
+  - Added `[profile.release]` (`opt-level = "s"`, `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`) to `apps/desktop/src-tauri/Cargo.toml` for smaller, leaner Windows & Ubuntu native binaries.
+
 ## [2.0.0] - 2026-12-19
 
 ### Added

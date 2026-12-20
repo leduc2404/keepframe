@@ -75,7 +75,13 @@ function formatMessageTime(dateInput: Date | null): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | null }) {
+export function ChatView({
+  initialPeerUid = null,
+  isActive = true,
+}: {
+  initialPeerUid?: string | null;
+  isActive?: boolean;
+}) {
   const { client, uid, friends, settings, updateSettings, reportChatConversations } = useLocket();
   const isNoel = settings.appTheme === "noel";
   const toast = useToast();
@@ -299,12 +305,17 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
 
   // Real-time WebSocket Supervisor (native Tauri with Ping/Pong, auto-reconnect & token refresh)
   // or clean 6s polling fallback in Vite browser preview.
+  // Automatically suspends while Chat tab is inactive (background delta sync still delivers chat notifications).
   useEffect(() => {
-    if (!client || !activePeerUid) return;
+    if (!isActive || !client || !activePeerUid) return;
     let active = true;
     let unsubStatus: (() => void) | undefined;
     let unsubAuthExpired: (() => void) | undefined;
     let unsubMsg: (() => void) | undefined;
+
+    if (activeConvId) {
+      void loadMessagesRef.current(activeConvId, "poll");
+    }
 
     if (isTauriRuntime()) {
       void subscribeAppEvent<{ state: string }>("chat:ws-status", (payload) => {
@@ -363,7 +374,7 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
 
     setWsState("polling");
     const timer = window.setInterval(() => {
-      if (activeConvId) {
+      if (activeConvId && !document.hidden) {
         void loadMessagesRef.current(activeConvId, "poll");
       }
     }, 6000);
@@ -371,7 +382,7 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
       active = false;
       window.clearInterval(timer);
     };
-  }, [client, activePeerUid, activeConvId]);
+  }, [isActive, client, activePeerUid, activeConvId]);
 
   function handleMessagesScroll() {
     const el = messagesContainerRef.current;
@@ -657,8 +668,8 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
 
       {/* Right Chat Stream */}
       <div className="relative flex min-h-0 flex-col overflow-hidden bg-[var(--bg-canvas)]">
-        {isNoel ? <NoelAmbientSnow /> : null}
-        <div className="relative z-10 flex shrink-0 items-center justify-between overflow-hidden border-b border-[var(--border-hairline)] bg-[var(--bg-glass)] px-5 py-3 backdrop-blur-xl">
+        {isNoel && isActive ? <NoelAmbientSnow /> : null}
+        <div className="relative z-10 flex shrink-0 items-center justify-between overflow-hidden border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]/96 px-5 py-3">
           {isNoel ? <NoelCornerFrost compact corners="top-right" /> : null}
           <div className="relative z-10 flex min-w-0 items-center gap-2.5">
             {peerAvatarUrl ? (
@@ -885,7 +896,7 @@ export function ChatView({ initialPeerUid = null }: { initialPeerUid?: string | 
             type="button"
             onClick={scrollToBottomSmooth}
             aria-label="Cuộn xuống tin nhắn mới nhất"
-            className="absolute bottom-16 right-4 z-20 inline-flex items-center gap-1.5 rounded-full border border-[var(--border-amber)] bg-[var(--bg-surface)]/95 px-3 py-1.5 text-xs font-semibold text-[var(--accent-amber)] shadow-lg backdrop-blur-md transition hover:bg-[var(--accent-amber)] hover:text-[var(--accent-ink)]"
+            className="absolute bottom-16 right-4 z-20 inline-flex items-center gap-1.5 rounded-full border border-[var(--border-amber)] bg-[var(--bg-surface)]/96 px-3 py-1.5 text-xs font-semibold text-[var(--accent-amber)] shadow-lg transition hover:bg-[var(--accent-amber)] hover:text-[var(--accent-ink)]"
           >
             <ArrowDown className="h-3.5 w-3.5" />
             <span>{newBelowCount > 0 ? `${newBelowCount} tin nhắn mới` : "Về mới nhất"}</span>

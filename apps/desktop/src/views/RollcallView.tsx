@@ -488,14 +488,14 @@ export function RollcallView() {
                     )}
 
                     {activeItem?.locationName ? (
-                      <div className="absolute left-2.5 top-2.5 inline-flex max-w-[85%] items-center gap-1.5 rounded-full border border-white/15 bg-black/70 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-md">
+                      <div className="absolute left-2.5 top-2.5 inline-flex max-w-[85%] items-center gap-1.5 rounded-full border border-white/15 bg-black/78 px-2.5 py-1 text-xs font-medium text-white">
                         <MapPin className="h-3 w-3 shrink-0 text-[var(--accent-amber)]" />
                         <span className="truncate">{activeItem.locationName}</span>
                       </div>
                     ) : null}
 
                     {activeItem && activeItem.reactions.length > 0 ? (
-                      <div className="absolute bottom-2.5 left-2.5 flex flex-wrap gap-1 rounded-full border border-white/15 bg-black/70 px-2.5 py-1 text-xs backdrop-blur-md">
+                      <div className="absolute bottom-2.5 left-2.5 flex flex-wrap gap-1 rounded-full border border-white/15 bg-black/78 px-2.5 py-1 text-xs">
                         {activeItem.reactions.slice(0, 6).map((r, ri) => (
                           <span key={`${r.uid}-${ri}`}>{r.reaction}</span>
                         ))}
@@ -514,7 +514,7 @@ export function RollcallView() {
                               [post.uid]: Math.max(0, idx - 1),
                             }))
                           }
-                          className="absolute left-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white backdrop-blur-md transition hover:bg-black/85 disabled:opacity-25"
+                          className="absolute left-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/76 text-white transition hover:bg-black/90 disabled:opacity-25"
                         >
                           <ChevronLeft className="h-4 w-4" />
                         </button>
@@ -528,7 +528,7 @@ export function RollcallView() {
                               [post.uid]: Math.min(post.items.length - 1, idx + 1),
                             }))
                           }
-                          className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/65 text-white backdrop-blur-md transition hover:bg-black/85 disabled:opacity-25"
+                          className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/76 text-white transition hover:bg-black/90 disabled:opacity-25"
                         >
                           <ChevronRight className="h-4 w-4" />
                         </button>

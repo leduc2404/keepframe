@@ -8,12 +8,31 @@ import {
   lookupCachedMediaKeys,
 } from "./runtime.ts";
 
+/** Cap in-memory URL caches so multi-day tray sessions never leak unbounded heap entries. */
+const MAX_MEMORY_CACHE_ENTRIES = 1200;
+
 /** Fast synchronous lookup of already-resolved local `kfmedia://` URLs (0ms reopen/remount). */
 const resolvedUrlMap = new Map<string, string>();
 /** Set of URLs decoded in browser memory during this session to suppress shimmer on remount. */
 const decodedUrls = new Set<string>();
 /** Single-flight in-progress cache downloads. */
 const inflightMap = new Map<string, Promise<string | null>>();
+
+function setBoundedResolvedUrl(remoteUrl: string, localUrl: string): void {
+  if (!resolvedUrlMap.has(remoteUrl) && resolvedUrlMap.size >= MAX_MEMORY_CACHE_ENTRIES) {
+    const oldest = resolvedUrlMap.keys().next().value;
+    if (oldest !== undefined) resolvedUrlMap.delete(oldest);
+  }
+  resolvedUrlMap.set(remoteUrl, localUrl);
+}
+
+function addBoundedDecodedUrl(remoteUrl: string): void {
+  if (!decodedUrls.has(remoteUrl) && decodedUrls.size >= MAX_MEMORY_CACHE_ENTRIES) {
+    const oldest = decodedUrls.values().next().value;
+    if (oldest !== undefined) decodedUrls.delete(oldest);
+  }
+  decodedUrls.add(remoteUrl);
+}
 
 const MAX_CONCURRENT_CACHE_JOBS = 4;
 let activeJobs = 0;
@@ -62,7 +81,7 @@ export function isMediaAlreadyWarm(remoteUrl: string | null | undefined): boolea
 export function markMediaDecoded(remoteUrl: string | null | undefined): void {
   const safe = sanitizeTrustedMediaUrl(remoteUrl);
   if (safe) {
-    decodedUrls.add(safe);
+    addBoundedDecodedUrl(safe);
   }
 }
 
@@ -81,7 +100,7 @@ export function ensureMediaCached(remoteUrl: string | null | undefined): Promise
       const key = await cacheRemoteMedia(safe);
       if (key) {
         const localUrl = buildKfMediaUrl(key);
-        resolvedUrlMap.set(safe, localUrl);
+        setBoundedResolvedUrl(safe, localUrl);
         return localUrl;
       }
       return safe;
@@ -93,7 +112,7 @@ export function ensureMediaCached(remoteUrl: string | null | undefined): Promise
         const img = new Image();
         img.referrerPolicy = "no-referrer";
         img.onload = () => {
-          decodedUrls.add(safe);
+          addBoundedDecodedUrl(safe);
           done();
         };
         img.onerror = () => done();
@@ -137,7 +156,7 @@ export async function warmMediaCacheForUrls(
         const url = unknown[i];
         const key = keys[i];
         if (url && key) {
-          resolvedUrlMap.set(url, buildKfMediaUrl(key));
+          setBoundedResolvedUrl(url, buildKfMediaUrl(key));
         } else if (url) {
           uncached.push(url);
         }

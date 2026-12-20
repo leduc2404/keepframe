@@ -8,142 +8,40 @@ interface SnowFlakeSpec {
   duration: number;
   delay: number;
   drift: number;
-  blur?: number;
 }
 
-/** Two-layer parallax snowfall (distant micro-flakes + soft closer flakes) inspired by Stitch & snow-drift. */
+/** Lightweight two-layer parallax snowfall (zero CSS blur/shadow filters for minimal GPU cost). */
 const SIDEBAR_FLAKES: readonly SnowFlakeSpec[] = [
-  // Distant layer (crisp micro dots, slow)
-  { id: "sf-d1", left: "7%", size: 1.8, opacity: 0.16, duration: 22, delay: -3, drift: 7 },
-  { id: "sf-d2", left: "18%", size: 1.6, opacity: 0.14, duration: 25, delay: -11, drift: -6 },
-  { id: "sf-d3", left: "31%", size: 2, opacity: 0.18, duration: 20, delay: -7, drift: 8 },
-  { id: "sf-d4", left: "44%", size: 1.6, opacity: 0.15, duration: 24, delay: -16, drift: -7 },
-  { id: "sf-d5", left: "58%", size: 1.9, opacity: 0.17, duration: 21, delay: -5, drift: 6 },
-  { id: "sf-d6", left: "71%", size: 1.7, opacity: 0.14, duration: 26, delay: -19, drift: -8 },
-  { id: "sf-d7", left: "84%", size: 2, opacity: 0.18, duration: 23, delay: -9, drift: 7 },
-  { id: "sf-d8", left: "93%", size: 1.5, opacity: 0.13, duration: 25, delay: -14, drift: -5 },
-  // Near layer (slightly larger, softly blurred for depth)
-  {
-    id: "sf-n1",
-    left: "13%",
-    size: 3,
-    opacity: 0.3,
-    duration: 14,
-    delay: -2,
-    drift: 11,
-    blur: 0.4,
-  },
-  {
-    id: "sf-n2",
-    left: "26%",
-    size: 2.6,
-    opacity: 0.26,
-    duration: 16,
-    delay: -8,
-    drift: -9,
-    blur: 0.3,
-  },
-  {
-    id: "sf-n3",
-    left: "41%",
-    size: 3.2,
-    opacity: 0.32,
-    duration: 15,
-    delay: -13,
-    drift: 12,
-    blur: 0.5,
-  },
-  {
-    id: "sf-n4",
-    left: "55%",
-    size: 2.5,
-    opacity: 0.24,
-    duration: 17,
-    delay: -4,
-    drift: -10,
-    blur: 0.3,
-  },
-  {
-    id: "sf-n5",
-    left: "68%",
-    size: 3.1,
-    opacity: 0.29,
-    duration: 13.5,
-    delay: -10,
-    drift: 9,
-    blur: 0.4,
-  },
-  {
-    id: "sf-n6",
-    left: "81%",
-    size: 2.8,
-    opacity: 0.27,
-    duration: 15.5,
-    delay: -6,
-    drift: -11,
-    blur: 0.4,
-  },
-  {
-    id: "sf-n7",
-    left: "90%",
-    size: 2.4,
-    opacity: 0.22,
-    duration: 18,
-    delay: -15,
-    drift: 8,
-    blur: 0.3,
-  },
+  { id: "sf-d1", left: "10%", size: 1.6, opacity: 0.15, duration: 24, delay: -3, drift: 6 },
+  { id: "sf-d2", left: "32%", size: 1.8, opacity: 0.16, duration: 22, delay: -9, drift: -7 },
+  { id: "sf-d3", left: "58%", size: 1.7, opacity: 0.15, duration: 25, delay: -15, drift: 6 },
+  { id: "sf-d4", left: "84%", size: 1.8, opacity: 0.16, duration: 23, delay: -6, drift: -6 },
+  { id: "sf-n1", left: "20%", size: 2.5, opacity: 0.28, duration: 15, delay: -2, drift: 9 },
+  { id: "sf-n2", left: "46%", size: 2.7, opacity: 0.3, duration: 16, delay: -11, drift: -9 },
+  { id: "sf-n3", left: "70%", size: 2.4, opacity: 0.26, duration: 14.5, delay: -7, drift: 8 },
+  { id: "sf-n4", left: "91%", size: 2.2, opacity: 0.24, duration: 17, delay: -13, drift: -7 },
 ];
 
 const HEADER_FLAKES: readonly SnowFlakeSpec[] = [
-  { id: "hf-1", left: "11%", size: 2, opacity: 0.22, duration: 8.5, delay: -1.5, drift: 9 },
-  {
-    id: "hf-2",
-    left: "27%",
-    size: 2.6,
-    opacity: 0.26,
-    duration: 10,
-    delay: -4.5,
-    drift: 11,
-    blur: 0.3,
-  },
-  { id: "hf-3", left: "45%", size: 1.8, opacity: 0.18, duration: 9, delay: -2.8, drift: 7 },
-  {
-    id: "hf-4",
-    left: "63%",
-    size: 2.4,
-    opacity: 0.24,
-    duration: 9.5,
-    delay: -6.2,
-    drift: 10,
-    blur: 0.3,
-  },
-  { id: "hf-5", left: "78%", size: 2, opacity: 0.2, duration: 8, delay: -3.2, drift: 8 },
-  {
-    id: "hf-6",
-    left: "91%",
-    size: 2.5,
-    opacity: 0.25,
-    duration: 10.5,
-    delay: -5.4,
-    drift: 10,
-    blur: 0.3,
-  },
+  { id: "hf-1", left: "15%", size: 2, opacity: 0.22, duration: 9, delay: -1.5, drift: 8 },
+  { id: "hf-2", left: "42%", size: 2.3, opacity: 0.24, duration: 10, delay: -4.5, drift: 9 },
+  { id: "hf-3", left: "69%", size: 1.9, opacity: 0.2, duration: 9.5, delay: -6.2, drift: 7 },
+  { id: "hf-4", left: "89%", size: 2.2, opacity: 0.23, duration: 10.5, delay: -3.2, drift: 8 },
 ];
 
 const FULL_BULBS = [
-  { id: "b1", x: 18, y: 11, color: "#f5b942", delay: "0s" },
-  { id: "b2", x: 58, y: 15, color: "#ffe7b3", delay: "1.2s" },
-  { id: "b3", x: 98, y: 13, color: "#d45c5c", delay: "2.4s" },
-  { id: "b4", x: 140, y: 16, color: "#f5b942", delay: "0.8s" },
-  { id: "b5", x: 182, y: 13, color: "#ffe7b3", delay: "2.0s" },
-  { id: "b6", x: 222, y: 10, color: "#d45c5c", delay: "3.2s" },
+  { id: "b1", x: 18, y: 11, color: "#f5b942" },
+  { id: "b2", x: 58, y: 15, color: "#ffe7b3" },
+  { id: "b3", x: 98, y: 13, color: "#d45c5c" },
+  { id: "b4", x: 140, y: 16, color: "#f5b942" },
+  { id: "b5", x: 182, y: 13, color: "#ffe7b3" },
+  { id: "b6", x: 222, y: 10, color: "#d45c5c" },
 ] as const;
 
 const COMPACT_BULBS = [
-  { id: "cb1", x: 14, y: 10, color: "#f5b942", delay: "0s" },
-  { id: "cb2", x: 37, y: 14, color: "#ffe7b3", delay: "1.5s" },
-  { id: "cb3", x: 60, y: 10, color: "#d45c5c", delay: "2.7s" },
+  { id: "cb1", x: 14, y: 10, color: "#f5b942" },
+  { id: "cb2", x: 37, y: 14, color: "#ffe7b3" },
+  { id: "cb3", x: 60, y: 10, color: "#d45c5c" },
 ] as const;
 
 /**
@@ -151,7 +49,10 @@ const COMPACT_BULBS = [
  */
 export function NoelSidebarSnow() {
   return (
-    <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 z-0 overflow-hidden [contain:strict]"
+    >
       {SIDEBAR_FLAKES.map((flake) => {
         const style: CSSProperties = {
           left: flake.left,
@@ -159,7 +60,6 @@ export function NoelSidebarSnow() {
           width: `${flake.size}px`,
           height: `${flake.size}px`,
           opacity: flake.opacity,
-          filter: flake.blur ? `blur(${flake.blur}px)` : undefined,
           animationDuration: `${flake.duration}s`,
           animationDelay: `${flake.delay}s`,
           ["--snow-drift" as string]: `${flake.drift}px`,
@@ -168,7 +68,7 @@ export function NoelSidebarSnow() {
           <span
             key={flake.id}
             style={style}
-            className="kf-snowflake absolute rounded-full bg-[#eef5ff] shadow-[0_0_4px_rgba(230,242,255,0.4)]"
+            className="kf-snowflake absolute rounded-full bg-[#eef5ff]"
           />
         );
       })}
@@ -181,14 +81,17 @@ export function NoelSidebarSnow() {
  */
 export function NoelHeaderSnow() {
   return (
-    <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 z-0 overflow-hidden [contain:strict]"
+    >
       {HEADER_FLAKES.map((flake) => {
         const style: CSSProperties = {
           left: flake.left,
           top: "-4px",
           width: `${flake.size}px`,
           height: `${flake.size}px`,
-          filter: flake.blur ? `blur(${flake.blur}px)` : undefined,
+          opacity: flake.opacity,
           animationDuration: `${flake.duration}s`,
           animationDelay: `${flake.delay}s`,
         };
@@ -205,7 +108,8 @@ export function NoelHeaderSnow() {
 }
 
 /**
- * Delicate warm candlelight string lights hugging the top edge of the Sidebar.
+ * Delicate warm candlelight string lights hugging the top edge of the Sidebar (static warm bokeh,
+ * zero per-frame SVG rasterization).
  */
 export function NoelStringLights({ collapsed = false }: { collapsed?: boolean }) {
   const bulbs = collapsed ? COMPACT_BULBS : FULL_BULBS;
@@ -221,11 +125,11 @@ export function NoelStringLights({ collapsed = false }: { collapsed?: boolean })
     >
       <path d={wirePath} fill="none" stroke="rgba(246,242,233,0.14)" strokeWidth="1" />
       {bulbs.map((b) => (
-        <g key={b.id} className="kf-fairy-bulb" style={{ animationDelay: b.delay }}>
+        <g key={b.id}>
           <rect x={b.x - 1.3} y={b.y - 5} width="2.6" height="2.2" rx="0.7" fill="#263630" />
-          <circle cx={b.x} cy={b.y} r="5.2" fill={b.color} opacity="0.16" />
-          <ellipse cx={b.x} cy={b.y} rx="2.1" ry="2.8" fill={b.color} />
-          <circle cx={b.x - 0.6} cy={b.y - 0.9} r="0.65" fill="#fffaf0" opacity="0.82" />
+          <circle cx={b.x} cy={b.y} r="5.6" fill={b.color} opacity="0.2" />
+          <ellipse cx={b.x} cy={b.y} rx="2.1" ry="2.8" fill={b.color} opacity="0.92" />
+          <circle cx={b.x - 0.6} cy={b.y - 0.9} r="0.65" fill="#fffaf0" opacity="0.85" />
         </g>
       ))}
     </svg>
@@ -840,58 +744,22 @@ export function NoelSnowflakeMark({ className = "h-3 w-3" }: { className?: strin
 }
 
 const CHAT_AMBIENT_FLAKES: readonly SnowFlakeSpec[] = [
-  { id: "cf-1", left: "8%", size: 2, opacity: 0.13, duration: 24, delay: -4, drift: 10 },
-  {
-    id: "cf-2",
-    left: "19%",
-    size: 2.6,
-    opacity: 0.16,
-    duration: 20,
-    delay: -12,
-    drift: -9,
-    blur: 0.4,
-  },
-  { id: "cf-3", left: "31%", size: 1.8, opacity: 0.11, duration: 27, delay: -7, drift: 8 },
-  {
-    id: "cf-4",
-    left: "44%",
-    size: 2.4,
-    opacity: 0.15,
-    duration: 22,
-    delay: -17,
-    drift: -11,
-    blur: 0.3,
-  },
-  { id: "cf-5", left: "57%", size: 1.9, opacity: 0.12, duration: 25, delay: -3, drift: 9 },
-  {
-    id: "cf-6",
-    left: "69%",
-    size: 2.8,
-    opacity: 0.17,
-    duration: 19,
-    delay: -14,
-    drift: -8,
-    blur: 0.5,
-  },
-  { id: "cf-7", left: "81%", size: 1.7, opacity: 0.11, duration: 26, delay: -9, drift: 10 },
-  {
-    id: "cf-8",
-    left: "92%",
-    size: 2.3,
-    opacity: 0.14,
-    duration: 21,
-    delay: -18,
-    drift: -9,
-    blur: 0.3,
-  },
+  { id: "cf-1", left: "12%", size: 2, opacity: 0.13, duration: 24, delay: -4, drift: 9 },
+  { id: "cf-2", left: "31%", size: 2.3, opacity: 0.15, duration: 21, delay: -12, drift: -8 },
+  { id: "cf-3", left: "52%", size: 1.9, opacity: 0.12, duration: 25, delay: -7, drift: 8 },
+  { id: "cf-4", left: "71%", size: 2.4, opacity: 0.15, duration: 20, delay: -16, drift: -9 },
+  { id: "cf-5", left: "89%", size: 2, opacity: 0.13, duration: 23, delay: -9, drift: 8 },
 ];
 
 /**
- * Whisper-soft background snow specifically for dark chat stream canvas (never impedes text contrast).
+ * Whisper-soft background snow specifically for dark chat stream canvas (zero blur/shadow GPU cost).
  */
 export function NoelAmbientSnow() {
   return (
-    <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 z-0 overflow-hidden [contain:strict]"
+    >
       {CHAT_AMBIENT_FLAKES.map((flake) => {
         const style: CSSProperties = {
           left: flake.left,
@@ -899,7 +767,6 @@ export function NoelAmbientSnow() {
           width: `${flake.size}px`,
           height: `${flake.size}px`,
           opacity: flake.opacity,
-          filter: flake.blur ? `blur(${flake.blur}px)` : undefined,
           animationDuration: `${flake.duration}s`,
           animationDelay: `${flake.delay}s`,
           ["--snow-drift" as string]: `${flake.drift}px`,
@@ -909,93 +776,6 @@ export function NoelAmbientSnow() {
             key={flake.id}
             style={style}
             className="kf-snowflake absolute rounded-full bg-[#e8f3ff]"
-          />
-        );
-      })}
-    </div>
-  );
-}
-
-const WIDGET_FLAKES: readonly SnowFlakeSpec[] = [
-  { id: "wf-1", left: "9%", size: 1.8, opacity: 0.3, duration: 11.5, delay: -2.2, drift: 8 },
-  {
-    id: "wf-2",
-    left: "18%",
-    size: 2.6,
-    opacity: 0.38,
-    duration: 9.2,
-    delay: -6.4,
-    drift: -9,
-    blur: 0.4,
-  },
-  { id: "wf-3", left: "29%", size: 1.6, opacity: 0.24, duration: 13, delay: -4.1, drift: 7 },
-  {
-    id: "wf-4",
-    left: "41%",
-    size: 2.2,
-    opacity: 0.32,
-    duration: 10.4,
-    delay: -8.5,
-    drift: -8,
-    blur: 0.3,
-  },
-  {
-    id: "wf-5",
-    left: "53%",
-    size: 2.8,
-    opacity: 0.36,
-    duration: 8.8,
-    delay: -1.6,
-    drift: 10,
-    blur: 0.5,
-  },
-  { id: "wf-6", left: "64%", size: 1.7, opacity: 0.26, duration: 12.2, delay: -5.8, drift: -7 },
-  {
-    id: "wf-7",
-    left: "75%",
-    size: 2.4,
-    opacity: 0.34,
-    duration: 9.8,
-    delay: -9.1,
-    drift: 9,
-    blur: 0.3,
-  },
-  { id: "wf-8", left: "86%", size: 1.9, opacity: 0.28, duration: 11.2, delay: -3.5, drift: -8 },
-  {
-    id: "wf-9",
-    left: "93%",
-    size: 2.5,
-    opacity: 0.33,
-    duration: 10.1,
-    delay: -7.3,
-    drift: 6,
-    blur: 0.4,
-  },
-];
-
-/**
- * Snowglobe-style delicate micro-snowfall drifting inside Desktop Widget 2.0 glass frame.
- */
-export function NoelWidgetSnow() {
-  return (
-    <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-[15] overflow-hidden">
-      {WIDGET_FLAKES.map((flake) => {
-        const style: CSSProperties = {
-          left: flake.left,
-          top: "-6px",
-          width: `${flake.size}px`,
-          height: `${flake.size}px`,
-          filter: flake.blur ? `blur(${flake.blur}px)` : undefined,
-          animationDuration: `${flake.duration}s`,
-          animationDelay: `${flake.delay}s`,
-          ["--snow-drift" as string]: `${flake.drift}px`,
-          ["--flake-op" as string]: String(flake.opacity),
-        };
-        return (
-          <span
-            key={flake.id}
-            style={style}
-            className="kf-widget-flake absolute rounded-full bg-[#f2f8ff] shadow-[0_0_4px_rgba(235,246,255,0.55)]"
           />
         );
       })}
@@ -1062,15 +842,16 @@ export function NoelWidgetFrostCorners() {
 }
 
 const WIDGET_BULBS = [
-  { id: "wb1", x: 38, y: 11, color: "#f5b942", delay: "0s" },
-  { id: "wb2", x: 96, y: 15, color: "#fff1d0", delay: "1.1s" },
-  { id: "wb3", x: 160, y: 13, color: "#d45c5c", delay: "2.3s" },
-  { id: "wb4", x: 224, y: 15, color: "#f5b942", delay: "0.7s" },
-  { id: "wb5", x: 282, y: 11, color: "#fff1d0", delay: "1.9s" },
+  { id: "wb1", x: 38, y: 11, color: "#f5b942" },
+  { id: "wb2", x: 96, y: 15, color: "#fff1d0" },
+  { id: "wb3", x: 160, y: 13, color: "#d45c5c" },
+  { id: "wb4", x: 224, y: 15, color: "#f5b942" },
+  { id: "wb5", x: 282, y: 11, color: "#fff1d0" },
 ] as const;
 
 /**
- * Razor-thin warm candlelight fairy garland tucked inside the top dark vignette of the Widget.
+ * Razor-thin warm candlelight fairy garland tucked inside the top dark vignette of the Widget
+ * (static warm bokeh, zero per-frame SVG rasterization).
  */
 export function NoelWidgetLights() {
   return (
@@ -1087,9 +868,9 @@ export function NoelWidgetLights() {
         strokeWidth="0.9"
       />
       {WIDGET_BULBS.map((b) => (
-        <g key={b.id} className="kf-fairy-bulb" style={{ animationDelay: b.delay }}>
-          <circle cx={b.x} cy={b.y} r="6.5" fill={b.color} opacity="0.2" />
-          <ellipse cx={b.x} cy={b.y} rx="2" ry="2.6" fill={b.color} />
+        <g key={b.id}>
+          <circle cx={b.x} cy={b.y} r="6.5" fill={b.color} opacity="0.22" />
+          <ellipse cx={b.x} cy={b.y} rx="2" ry="2.6" fill={b.color} opacity="0.94" />
           <circle cx={b.x - 0.5} cy={b.y - 0.8} r="0.6" fill="#fffaf0" opacity="0.88" />
         </g>
       ))}
