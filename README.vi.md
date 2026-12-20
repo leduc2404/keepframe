@@ -57,7 +57,11 @@ Locket Camera vốn được thiết kế làm widget cho màn hình chính đi�
 1. Tải bộ cài mới nhất tại trang **[GitHub Releases](https://github.com/leduc2404/keepframe/releases/latest)**:
    - `Keepframe_*_x64-setup.exe` (Bộ cài NSIS — khuyên dùng)
    - `Keepframe_*_x64_en-US.msi` (Bộ cài Windows MSI)
-2. Mở **Keepframe** và hoàn tất thiết lập BYOK API Key một lần duy nhất bên dưới.
+2. **Lưu ý Windows SmartScreen:** Do bộ cài Windows hiện chưa được ký chữ ký số (đang chờ **SignPath Foundation** xét duyệt cấp chứng chỉ miễn phí), Windows có thể hiện cảnh báo *"Windows protected your PC"*. Hãy bấm **More info → Run anyway** để tiếp tục cài đặt; bạn có thể tự đối chiếu mã băm với `SHA256SUMS.txt` trên trang phát hành:
+   ```powershell
+   Get-FileHash .\Keepframe_2.0.1_x64-setup.exe -Algorithm SHA256
+   ```
+3. Mở **Keepframe** và hoàn tất thiết lập BYOK API Key một lần duy nhất bên dưới.
 
 ### Ubuntu 22.04 / 24.04+ (x64)
 
@@ -143,6 +147,22 @@ Keepframe minh bạch tuyệt đối giữa phần tham khảo cộng đồng v�
 - **Keepframe** là dự án mã nguồn mở độc lập, không chính thức, phục vụ mục đích học tập và sử dụng cá nhân.
 - Dự án **không liên kết, không được tài trợ hay xác nhận bởi Locket Labs, Inc.** hoặc ứng dụng Locket Camera chính thức.
 - Keepframe **không** phân phối tệp nhị phân độc quyền, không nhúng sẵn khóa API của bên thứ ba và không vượt rào các cơ chế bảo mật phía máy chủ (như Firebase App Check).
+
+---
+
+## Chính sách Chữ ký số (Code Signing Policy)
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(hồ sơ đang chờ xét duyệt)*.
+
+### Vai trò đội ngũ (Team Roles)
+
+- **Committers and reviewers:** [Lê Đức](https://github.com/leduc2404) (`@leduc2404`)
+- **Approvers:** [Lê Đức](https://github.com/leduc2404) (`@leduc2404`)
+
+### Cam kết bản build & quyền riêng tư
+
+- **Build công khai qua CI/CD:** Mọi bộ cài Windows (`.exe`, `.msi`) và Ubuntu/Linux (`.deb`, `.AppImage`) chỉ được đóng gói công khai từ mã nguồn trên GitHub thông qua **GitHub Actions** và đính kèm mã băm **`SHA256SUMS.txt`**, không build thủ công trên máy cá nhân.
+- **Bảo mật & Quyền riêng tư:** Keepframe là phần mềm mã nguồn mở 100% (MIT), không thu thập dữ liệu, không telemetry, không relay server trung gian và mã hóa token cục bộ bằng cơ chế bảo mật gốc của hệ điều hành. Xem chi tiết tại [`SECURITY.md`](./SECURITY.md).
 
 ---
 

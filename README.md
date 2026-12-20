@@ -92,7 +92,11 @@ Read the full deep dive in [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
 1. Download the latest Windows installer from **[GitHub Releases](https://github.com/leduc2404/keepframe/releases/latest)**:
    - `Keepframe_*_x64-setup.exe` (NSIS installer — recommended)
    - `Keepframe_*_x64_en-US.msi` (Windows Installer MSI)
-2. Launch **Keepframe** and complete the one-time BYOK Firebase API key setup below.
+2. **Windows SmartScreen Notice:** Because Keepframe installers are currently unsigned (free code signing application pending with **SignPath Foundation**), Windows may show *"Windows protected your PC"*. Click **More info → Run anyway** to install, and optionally verify integrity against `SHA256SUMS.txt` on the release page:
+   ```powershell
+   Get-FileHash .\Keepframe_2.0.1_x64-setup.exe -Algorithm SHA256
+   ```
+3. Launch **Keepframe** and complete the one-time BYOK Firebase API key setup below.
 
 ### Ubuntu 22.04 / 24.04+ (x64)
 
@@ -191,6 +195,22 @@ Transparency matters in open-source engineering. Keepframe explicitly separates 
 - All trademarks, service names, and product names belong to their respective owners.
 - Keepframe does **not** distribute proprietary binaries, third-party API keys, user credentials, or bypass server-side protections such as Firebase App Check.
 - Use responsibly and in accordance with the terms of service of any services you interact with.
+
+---
+
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(application currently under review)*.
+
+### Team Roles
+
+- **Committers and reviewers:** [Lê Đức](https://github.com/leduc2404) (`@leduc2404`)
+- **Approvers:** [Lê Đức](https://github.com/leduc2404) (`@leduc2404`)
+
+### Build & Privacy Guarantees
+
+- **Transparent CI/CD builds:** All official Windows (`.exe`, `.msi`) and Ubuntu/Linux (`.deb`, `.AppImage`) release artifacts are built publicly from this repository via GitHub Actions and published with unified `SHA256SUMS.txt` checksums — never compiled manually on personal machines.
+- **Privacy & Security:** Keepframe is 100% open-source under the MIT License, collects no telemetry or personal data, uses no third-party relay servers, and protects local credentials with OS-native encryption. See [`SECURITY.md`](./SECURITY.md) for details.
 
 ---
 
