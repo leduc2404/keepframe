@@ -63,7 +63,7 @@ Tải tại **[GitHub Releases](https://github.com/leduc2404/keepframe/releases/
 - `Keepframe_2.0.1_x64-setup.exe` (`3.9 MB` — khuyên dùng)
 - `Keepframe_2.0.1_x64_en-US.msi` (`5.1 MB`)
 
-> **Lưu ý SmartScreen:** Bộ cài hiện chưa ký chữ ký số (đang chờ **SignPath Foundation** xét duyệt). Nếu Windows hiện *"Windows protected your PC"*, bấm **More info → Run anyway**. Đối chiếu mã băm với `SHA256SUMS.txt`:
+> **Lưu ý SmartScreen:** Bộ cài Windows hiện chưa ký chữ ký số. Nếu Windows hiện *"Windows protected your PC"*, bấm **More info → Run anyway**. Bạn có thể đối chiếu mã băm với `SHA256SUMS.txt`:
 > ```powershell
 > Get-FileHash .\Keepframe_2.0.1_x64-setup.exe -Algorithm SHA256
 > ```
@@ -123,16 +123,6 @@ bun run --cwd apps/desktop tauri:build                         # Đóng gói b�
 
 - `packages/core/src/data/caption-presets.json` và một số ghi chú kỹ thuật ban đầu được tham khảo từ [`leanhminh2104/locketlam`](https://github.com/leanhminh2104/locketlam) (MIT — xem [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)). Phần còn lại được thiết kế và viết mới hoàn toàn trong Keepframe.
 - **Keepframe** là dự án mã nguồn mở độc lập, không chính thức và **không liên kết hay được xác nhận bởi Locket Labs, Inc.** Dự án không phân phối file độc quyền, không nhúng API key bên thứ ba và không vượt rào các cơ chế bảo mật phía máy chủ (như Firebase App Check).
-
----
-
-## Chính sách Chữ ký số (Code Signing Policy)
-
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(hồ sơ đang chờ xét duyệt)*.
-
-- **Committers and reviewers:** [Lê Đức](https://github.com/leduc2404) (`@leduc2404`)
-- **Approvers:** [Lê Đức](https://github.com/leduc2404) (`@leduc2404`)
-- Bộ cài phát hành được build công khai qua GitHub Actions kèm `SHA256SUMS.txt`. Keepframe không thu thập dữ liệu hay telemetry — xem [`SECURITY.md`](./SECURITY.md).
 
 ---
 

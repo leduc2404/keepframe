@@ -63,7 +63,7 @@ Download from **[GitHub Releases](https://github.com/leduc2404/keepframe/release
 - `Keepframe_2.0.1_x64-setup.exe` (`3.9 MB` — recommended)
 - `Keepframe_2.0.1_x64_en-US.msi` (`5.1 MB`)
 
-> **SmartScreen note:** Installers are currently unsigned while **SignPath Foundation** reviews the open-source signing application. If prompted with *"Windows protected your PC"*, click **More info → Run anyway**. You can verify the checksum against `SHA256SUMS.txt`:
+> **SmartScreen note:** Windows installers are currently unsigned. If prompted with *"Windows protected your PC"*, click **More info → Run anyway**. You can verify integrity against `SHA256SUMS.txt`:
 > ```powershell
 > Get-FileHash .\Keepframe_2.0.1_x64-setup.exe -Algorithm SHA256
 > ```
@@ -123,16 +123,6 @@ bun run --cwd apps/desktop tauri:build                         # Build installer
 
 - `packages/core/src/data/caption-presets.json` and initial runtime quirk notes are adapted from [`leanhminh2104/locketlam`](https://github.com/leanhminh2104/locketlam) (MIT — see [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)). Everything else is original work in Keepframe.
 - **Keepframe** is an independent, unofficial open-source project. It is **not affiliated with, endorsed by, or connected with Locket Labs, Inc.** It does not distribute proprietary binaries, third-party API keys, or bypass server-side checks such as Firebase App Check.
-
----
-
-## Code Signing Policy
-
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(application under review)*.
-
-- **Committers and reviewers:** [Lê Đức](https://github.com/leduc2404) (`@leduc2404`)
-- **Approvers:** [Lê Đức](https://github.com/leduc2404) (`@leduc2404`)
-- Release binaries are built publicly via GitHub Actions with unified `SHA256SUMS.txt` checksums. Keepframe collects no telemetry or personal data — see [`SECURITY.md`](./SECURITY.md).
 
 ---
 

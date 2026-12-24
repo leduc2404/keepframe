@@ -9,14 +9,6 @@ Keepframe is designed as a **100% client-side desktop application**:
 - **Offline APK inspection:** When using the 1-click APK API key extractor, the selected `.apk` / `.xapk` / `.apkm` file is read purely in local memory via Rust `zip` with strict entry size and recursion limits; the file is never uploaded anywhere.
 - **No data collection / Privacy Policy:** Keepframe does not collect, store, sell, or transmit personal analytics, usage telemetry, or account credentials to any developer-controlled server.
 
-## Code Signing Policy
-
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(application currently under review)*.
-
-- **Committers and reviewers:** [Lê Đức](https://github.com/leduc2404) (`@leduc2404`)
-- **Approvers:** [Lê Đức](https://github.com/leduc2404) (`@leduc2404`)
-- **Build provenance:** Release binaries are built exclusively via public GitHub Actions workflows from tagged commits in this repository and accompanied by `SHA256SUMS.txt`.
-
 ## Reporting a Vulnerability
 
 If you discover a security issue in Keepframe (for example, accidental token logging, IPC privilege escalation, or local storage exposure), please report it privately via GitHub Security Advisories or contact the author directly via [leducisme.cv](https://leducisme.cv) rather than opening a public issue.
