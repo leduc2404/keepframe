@@ -61,22 +61,22 @@
 ### Windows 10 / 11 (x64)
 
 Download from **[GitHub Releases](https://github.com/leduc2404/keepframe/releases/latest)**:
-- `Keepframe_2.1.0_x64-setup.exe` (`3.9 MB` — recommended)
-- `Keepframe_2.1.0_x64_en-US.msi` (`5.1 MB`)
+- `Keepframe_2.2.0_x64-setup.exe` (`3.9 MB` — recommended)
+- `Keepframe_2.2.0_x64_en-US.msi` (`5.1 MB`)
 
 > **SmartScreen note:** Windows installers are currently unsigned. If prompted with *"Windows protected your PC"*, click **More info → Run anyway**. You can verify integrity against `SHA256SUMS.txt`:
 > ```powershell
-> Get-FileHash .\Keepframe_2.1.0_x64-setup.exe -Algorithm SHA256
+> Get-FileHash .\Keepframe_2.2.0_x64-setup.exe -Algorithm SHA256
 > ```
 
 ### Ubuntu 22.04 / 24.04+ (x64)
 
 ```bash
 # Recommended (.deb)
-sudo apt install ./Keepframe_2.1.0_amd64.deb
+sudo apt install ./Keepframe_2.2.0_amd64.deb
 
 # Or portable AppImage (requires libfuse2t64 on Ubuntu 24.04+)
-chmod +x Keepframe_2.1.0_amd64.AppImage && ./Keepframe_2.1.0_amd64.AppImage
+chmod +x Keepframe_2.2.0_amd64.AppImage && ./Keepframe_2.2.0_amd64.AppImage
 ```
 
 On GNOME Wayland, use `KEEPFRAME_FORCE_X11=1 keepframe-desktop` or an **Ubuntu on Xorg** session for desktop-pinned coordinates.
@@ -84,8 +84,8 @@ On GNOME Wayland, use `KEEPFRAME_FORCE_X11=1 keepframe-desktop` or an **Ubuntu o
 ### macOS 13.3+ (Apple Silicon & Intel)
 
 Download from **[GitHub Releases](https://github.com/leduc2404/keepframe/releases/latest)**:
-- `Keepframe_2.1.0_aarch64.dmg` (Apple Silicon — M1/M2/M3/M4)
-- `Keepframe_2.1.0_x64.dmg` (Intel Macs)
+- `Keepframe_2.2.0_aarch64.dmg` (Apple Silicon — M1/M2/M3/M4)
+- `Keepframe_2.2.0_x64.dmg` (Intel Macs)
 
 Open the `.dmg`, drag **Keepframe.app** into **Applications**, and verify integrity against `SHA256SUMS.txt` if desired:
 ```bash

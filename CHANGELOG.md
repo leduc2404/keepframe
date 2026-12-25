@@ -2,6 +2,20 @@
 
 All notable changes to **Keepframe** will be documented in this file.
 
+## [2.2.0] - 2026-12-25
+
+### Added
+- **macOS Native-Grade Free (`$0`) Desktop Widget Upgrades:**
+  - **True 3-Tier macOS Window Depth (`windows.rs`):** Added `wallpaper` mode (*Below Desktop Icons* via dynamic `CGWindowLevelForKey(kCGDesktopIconWindowLevelKey) - 1` + `setIgnoresMouseEvents(true)` so Finder desktop icons/folders stay on top and clickable), alongside `desktop` (`NSNormalWindowLevel - 1`, full hover/video/react/reply interaction) and `floating` (`NSFloatingWindowLevel`).
+  - **One-Click Reposition / Interact Mode (`edit_mode`):** Temporarily elevates the Widget above desktop icons and unlocks movement with a sleek amber capsule (`Kéo ảnh để di chuyển | Xong`, exits cleanly with `Esc` or `Xong`) and flushes exact coordinates before returning beneath Finder icons.
+  - **5-Spot Corner Anchor Presets (`set_widget_corner`):** Instant `top-left`, `top-right`, `center`, `bottom-left`, and `bottom-right` placement respecting Retina `scale_factor()` and `Monitor::work_area()`, available in Widget 2.0 Control Center, Settings, and Menu Bar/Tray.
+  - **Upgraded Native Menu Bar / Tray Control Hub (`tray.rs`):** Added submenus for *Tầng ghim Widget*, *Vị trí nhanh Widget*, *Kích thước Widget*, plus *Chỉnh vị trí / Tương tác Widget*, syncing mode/size/lock/edit-mode state cleanly back to React over IPC.
+  - **Native `NSAppearanceNameDarkAqua`** on macOS so system menus, dialogs, and tooltips harmonize cleanly with Keepframe's Obsidian Darkroom theme.
+
+### Fixed
+- **Full-Surface Smooth Widget Dragging (`WidgetView.tsx`, `runtime.ts`, `global.css`):** Replaced the narrow top-bar-only `data-tauri-drag-region` with a `4px`-threshold `onMouseDown` handler across the entire card surface calling synchronous `getCurrentWindow().startDragging()`, disabled `-webkit-user-drag` on widget images/videos, and preserved clicks, double-clicks, reactions, and inline replies.
+- **Monitor Bounds Clamping on Resize (`windows.rs`):** Fixed `set_widget_size` to actually clamp resized widget coordinates inside the current monitor's `work_area()`.
+
 ## [2.1.0] - 2026-12-25
 
 ### Added

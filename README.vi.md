@@ -62,23 +62,23 @@
 
 Tải tại **[GitHub Releases](https://github.com/leduc2404/keepframe/releases/latest)**:
 
-- `Keepframe_2.1.0_x64-setup.exe` (`3.9 MB` — khuyên dùng)
-- `Keepframe_2.1.0_x64_en-US.msi` (`5.1 MB`)
+- `Keepframe_2.2.0_x64-setup.exe` (`3.9 MB` — khuyên dùng)
+- `Keepframe_2.2.0_x64_en-US.msi` (`5.1 MB`)
 
 > **Lưu ý SmartScreen:** Bộ cài Windows hiện chưa ký chữ ký số. Nếu Windows hiện *"Windows protected your PC"*, bấm **More info → Run anyway**. Bạn có thể đối chiếu mã băm với `SHA256SUMS.txt`:
 >
 > ```powershell
-> Get-FileHash .\Keepframe_2.1.0_x64-setup.exe -Algorithm SHA256
+> Get-FileHash .\Keepframe_2.2.0_x64-setup.exe -Algorithm SHA256
 > ```
 
 ### Ubuntu 22.04 / 24.04+ (x64)
 
 ```bash
 # Khuyên dùng (.deb)
-sudo apt install ./Keepframe_2.1.0_amd64.deb
+sudo apt install ./Keepframe_2.2.0_amd64.deb
 
 # Hoặc AppImage (Ubuntu 24.04+ cần cài thêm libfuse2t64)
-chmod +x Keepframe_2.1.0_amd64.AppImage && ./Keepframe_2.1.0_amd64.AppImage
+chmod +x Keepframe_2.2.0_amd64.AppImage && ./Keepframe_2.2.0_amd64.AppImage
 ```
 
 Trên GNOME Wayland, chạy `KEEPFRAME_FORCE_X11=1 keepframe-desktop` hoặc đăng nhập phiên **Ubuntu on Xorg** để ghim cố định toạ độ Widget.
@@ -87,8 +87,8 @@ Trên GNOME Wayland, chạy `KEEPFRAME_FORCE_X11=1 keepframe-desktop` hoặc đ�
 
 Tải tại **[GitHub Releases](https://github.com/leduc2404/keepframe/releases/latest)**:
 
-- `Keepframe_2.1.0_aarch64.dmg` (Apple Silicon — M1/M2/M3/M4)
-- `Keepframe_2.1.0_x64.dmg` (Intel Mac)
+- `Keepframe_2.2.0_aarch64.dmg` (Apple Silicon — M1/M2/M3/M4)
+- `Keepframe_2.2.0_x64.dmg` (Intel Mac)
 
 Mở file `.dmg`, kéo **Keepframe.app** vào thư mục **Applications**. Kiểm tra mã băm với `SHA256SUMS.txt` nếu cần:
 

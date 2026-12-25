@@ -1,6 +1,6 @@
 [package]
 name = "keepframe-desktop"
-version = "2.1.0"
+version = "2.2.0"
 description = "Keepframe — Native Desktop Client & Desktop-Pinned Widget (Windows & Ubuntu/Linux)"
 authors = ["Lê Đức <https://leducisme.cv>"]
 edition = "2021"
