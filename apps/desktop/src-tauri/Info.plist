@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDisplayName</key>
+  <string>Keepframe</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.social-networking</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSCameraUsageDescription</key>
+  <string>Keepframe cần quyền truy cập Camera để chụp ảnh và quay video Locket ngay trong Studio.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Keepframe cần quyền truy cập Micro để thu âm khi quay video Locket trong Studio.</string>
+</dict>
+</plist>
+

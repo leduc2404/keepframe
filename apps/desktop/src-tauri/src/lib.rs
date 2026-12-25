@@ -10,6 +10,76 @@ mod ws;
 
 use tauri::{Emitter, Manager, WindowEvent};
 
+#[cfg(target_os = "macos")]
+fn setup_macos_app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+
+    let check_updates = MenuItem::with_id(
+        app,
+        "macos_check_updates",
+        "Kiểm tra cập nhật...",
+        true,
+        None::<&str>,
+    )?;
+    let app_menu = Submenu::with_items(
+        app,
+        "Keepframe",
+        true,
+        &[
+            &PredefinedMenuItem::about(app, Some("Giới thiệu Keepframe"), None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &check_updates,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::hide(app, Some("Ẩn Keepframe"))?,
+            &PredefinedMenuItem::hide_others(app, Some("Ẩn ứng dụng khác"))?,
+            &PredefinedMenuItem::show_all(app, Some("Hiện tất cả"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::quit(app, Some("Thoát Keepframe"))?,
+        ],
+    )?;
+
+    // Required on macOS so Cmd+C / Cmd+V / Cmd+X / Cmd+A / Cmd+Z work natively inside WKWebView.
+    let edit_menu = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+        ],
+    )?;
+
+    let window_menu = Submenu::with_items(
+        app,
+        "Window",
+        true,
+        &[
+            &PredefinedMenuItem::minimize(app, None)?,
+            &PredefinedMenuItem::close_window(app, None)?,
+        ],
+    )?;
+
+    let menu = Menu::with_items(app, &[&app_menu, &edit_menu, &window_menu])?;
+    app.set_menu(menu)?;
+    app.on_menu_event(|app_handle, event| {
+        if event.id().as_ref() == "macos_check_updates" {
+            if let Some(win) = app_handle.get_webview_window("main") {
+                let _ = win.show();
+                let _ = win.unminimize();
+                let _ = win.set_focus();
+                let _ = app_handle.emit_to("main", "app:main-visibility", true);
+            }
+            let _ = app_handle.emit("app:check-updates", true);
+        }
+    });
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let background_launch = std::env::args().any(|a| a == "--background");
@@ -17,7 +87,7 @@ pub fn run() {
         return;
     }
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(http::HttpState::default())
@@ -29,6 +99,11 @@ pub fn run() {
         })
         .setup(|app| {
             windows::start_single_instance_listener(app.handle().clone());
+            #[cfg(target_os = "macos")]
+            {
+                setup_macos_app_menu(app.handle())?;
+                notifications::init_macos_notification_delegate(app.handle().clone());
+            }
             tray::setup_tray(app.handle())?;
             let widget_state = app.state::<windows::WidgetState>();
             windows::init_widget_window(app.handle(), &widget_state);
@@ -112,6 +187,20 @@ pub fn run() {
             windows::get_autostart_enabled,
             windows::set_autostart_enabled,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Keepframe");
+        .build(tauri::generate_context!())
+        .expect("error while building Keepframe");
+
+    app.run(|app_handle, event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = event {
+            if let Some(win) = app_handle.get_webview_window("main") {
+                let _ = win.show();
+                let _ = win.unminimize();
+                let _ = win.set_focus();
+                let _ = app_handle.emit_to("main", "app:main-visibility", true);
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (app_handle, event);
+    });
 }

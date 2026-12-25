@@ -102,8 +102,24 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             }
         });
 
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(icon) = tauri::image::Image::from_bytes(include_bytes!(
+            "../icons/tray-template@2x.png"
+        )) {
+            builder = builder
+                .icon(icon)
+                .icon_as_template(true)
+                .show_menu_on_left_click(true);
+        } else if let Some(icon) = app.default_window_icon() {
+            builder = builder.icon(icon.clone()).show_menu_on_left_click(true);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Some(icon) = app.default_window_icon() {
+            builder = builder.icon(icon.clone());
+        }
     }
 
     builder.build(app)?;

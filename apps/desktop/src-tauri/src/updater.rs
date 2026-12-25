@@ -162,7 +162,28 @@ fn detect_install_channel() -> (&'static str, bool) {
         "windows" => ("windows-nsis", true),
         "linux" if info.is_app_image => ("linux-appimage", true),
         "linux" => ("linux-deb", false),
+        "macos" if std::env::consts::ARCH == "aarch64" => ("macos-aarch64", true),
+        "macos" if std::env::consts::ARCH == "x86_64" => ("macos-x64", true),
         _ => ("other", false),
+    }
+}
+
+#[allow(dead_code)]
+fn resolve_enclosing_app_bundle(exe_path: &Path) -> Option<PathBuf> {
+    let macos_dir = exe_path.parent()?;
+    if macos_dir.file_name()?.to_str()? != "MacOS" {
+        return None;
+    }
+    let contents_dir = macos_dir.parent()?;
+    if contents_dir.file_name()?.to_str()? != "Contents" {
+        return None;
+    }
+    let app_dir = contents_dir.parent()?;
+    let ext = app_dir.extension()?.to_str()?;
+    if ext.eq_ignore_ascii_case("app") {
+        Some(app_dir.to_path_buf())
+    } else {
+        None
     }
 }
 
@@ -185,6 +206,22 @@ fn select_asset_for_channel<'a>(
         "linux-deb" => assets
             .iter()
             .find(|a| a.name.to_ascii_lowercase().ends_with(".deb")),
+        "macos-aarch64" => assets
+            .iter()
+            .find(|a| a.name.to_ascii_lowercase().ends_with("_aarch64.dmg"))
+            .or_else(|| {
+                assets
+                    .iter()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with("_universal.dmg"))
+            }),
+        "macos-x64" => assets
+            .iter()
+            .find(|a| a.name.to_ascii_lowercase().ends_with("_x64.dmg"))
+            .or_else(|| {
+                assets
+                    .iter()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with("_universal.dmg"))
+            }),
         _ => None,
     }
 }
@@ -619,7 +656,150 @@ fn apply_verified_installer(
         })
     }
 
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = channel;
+        let dmg_str = verified_file.to_string_lossy().to_string();
+
+        // Try silent in-place .app swap when installed inside a writable folder (e.g. /Applications).
+        if let Ok(exe_path) = std::env::current_exe() {
+            if let Some(current_app) = resolve_enclosing_app_bundle(&exe_path) {
+                let current_str = current_app.to_string_lossy();
+                if !current_str.starts_with("/Volumes/") {
+                    if let Some(parent) = current_app.parent() {
+                        let stamp = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis())
+                            .unwrap_or(0);
+                        let probe = parent.join(format!(".keepframe-write-probe-{stamp}"));
+                        let writable = std::fs::write(&probe, b"ok").is_ok();
+                        let _ = std::fs::remove_file(&probe);
+
+                        if writable {
+                            let mount_dir =
+                                std::env::temp_dir().join(format!("keepframe_dmg_{stamp}"));
+                            if std::fs::create_dir_all(&mount_dir).is_ok() {
+                                let attached = std::process::Command::new("/usr/bin/hdiutil")
+                                    .args([
+                                        "attach",
+                                        "-nobrowse",
+                                        "-readonly",
+                                        "-mountpoint",
+                                        &mount_dir.to_string_lossy(),
+                                        &dmg_str,
+                                    ])
+                                    .output()
+                                    .map(|o| o.status.success())
+                                    .unwrap_or(false);
+
+                                if attached {
+                                    let mounted_app = std::fs::read_dir(&mount_dir)
+                                        .ok()
+                                        .and_then(|rd| {
+                                            rd.flatten()
+                                                .map(|e| e.path())
+                                                .find(|p| {
+                                                    p.extension()
+                                                        .and_then(|s| s.to_str())
+                                                        .map(|ext| ext.eq_ignore_ascii_case("app"))
+                                                        .unwrap_or(false)
+                                                })
+                                        });
+
+                                    if let Some(src_app) = mounted_app {
+                                        let staged = parent
+                                            .join(format!(".Keepframe-update-{version}.app"));
+                                        let backup = parent
+                                            .join(format!(".Keepframe-backup-{stamp}.app"));
+                                        let _ = std::fs::remove_dir_all(&staged);
+                                        let copied = std::process::Command::new("/usr/bin/ditto")
+                                            .arg(&src_app)
+                                            .arg(&staged)
+                                            .status()
+                                            .map(|s| s.success())
+                                            .unwrap_or(false);
+
+                                        let detach = std::process::Command::new("/usr/bin/hdiutil")
+                                            .args(["detach", &mount_dir.to_string_lossy(), "-quiet"])
+                                            .status();
+                                        if !matches!(detach, Ok(s) if s.success()) {
+                                            let _ = std::process::Command::new("/usr/bin/hdiutil")
+                                                .args(["detach", &mount_dir.to_string_lossy(), "-force"])
+                                                .status();
+                                        }
+                                        let _ = std::fs::remove_dir(&mount_dir);
+
+                                        if copied {
+                                            let _ = std::process::Command::new("/usr/bin/xattr")
+                                                .args(["-dr", "com.apple.quarantine"])
+                                                .arg(&staged)
+                                                .status();
+                                            let _ = std::fs::remove_dir_all(&backup);
+                                            if std::fs::rename(&current_app, &backup).is_ok() {
+                                                if std::fs::rename(&staged, &current_app).is_ok() {
+                                                    let _ = std::fs::remove_dir_all(&backup);
+                                                    let relaunch_target = current_app.clone();
+                                                    let app_clone = app.clone();
+                                                    std::thread::spawn(move || {
+                                                        let _ = std::process::Command::new(
+                                                            "/usr/bin/open",
+                                                        )
+                                                        .args(["-n"])
+                                                        .arg(&relaunch_target)
+                                                        .spawn();
+                                                        std::thread::sleep(Duration::from_millis(650));
+                                                        app_clone.exit(0);
+                                                    });
+                                                    return Ok(UpdateApplyResult {
+                                                        action: "macos_restarted".to_string(),
+                                                        version: version.to_string(),
+                                                        verified_sha256: verified_sha256.to_string(),
+                                                        downloaded_path: current_app
+                                                            .to_string_lossy()
+                                                            .to_string(),
+                                                        manual_command: None,
+                                                        message: format!(
+                                                            "Đã xác thực SHA-256, thay thế Keepframe.app và khởi động lại v{version}!"
+                                                        ),
+                                                    });
+                                                }
+                                                let _ = std::fs::rename(&backup, &current_app);
+                                            }
+                                            let _ = std::fs::remove_dir_all(&staged);
+                                        }
+                                    } else {
+                                        let _ = std::process::Command::new("/usr/bin/hdiutil")
+                                            .args(["detach", &mount_dir.to_string_lossy(), "-force"])
+                                            .status();
+                                        let _ = std::fs::remove_dir(&mount_dir);
+                                    }
+                                } else {
+                                    let _ = std::fs::remove_dir(&mount_dir);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Safe fallback: open the verified DMG so user can drag Keepframe.app into Applications.
+        let _ = std::process::Command::new("/usr/bin/open")
+            .arg(verified_file)
+            .spawn();
+        Ok(UpdateApplyResult {
+            action: "dmg_opened".to_string(),
+            version: version.to_string(),
+            verified_sha256: verified_sha256.to_string(),
+            downloaded_path: dmg_str,
+            manual_command: None,
+            message: format!(
+                "Đã tải & xác thực SHA-256 gói Keepframe v{version} (.dmg). Hãy kéo Keepframe.app vào thư mục Applications để hoàn tất cập nhật."
+            ),
+        })
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
     {
         let _ = (app, channel);
         Ok(UpdateApplyResult {
@@ -653,7 +833,15 @@ pub fn open_updates_cache_folder(app: AppHandle) -> Result<(), String> {
             .map_err(|e| format!("Không thể mở thư mục cập nhật: {e}"))?;
         Ok(())
     }
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/bin/open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("Không thể mở thư mục cập nhật: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
     {
         let _ = dir;
         Ok(())
@@ -760,5 +948,47 @@ not-a-hash  ignored.bin\n";
         );
         assert!(sanitize_asset_filename("../evil.exe").is_err());
         assert!(sanitize_asset_filename("bad file name.exe").is_err());
+    }
+
+    #[test]
+    fn selects_macos_dmg_assets_and_resolves_app_bundle() {
+        let assets = vec![
+            GitHubAsset {
+                name: "Keepframe_2.1.0_aarch64.dmg".into(),
+                browser_download_url: "https://github.com/leduc2404/keepframe/releases/download/v2.1.0/Keepframe_2.1.0_aarch64.dmg".into(),
+                size: 8_000_000,
+            },
+            GitHubAsset {
+                name: "Keepframe_2.1.0_x64.dmg".into(),
+                browser_download_url: "https://github.com/leduc2404/keepframe/releases/download/v2.1.0/Keepframe_2.1.0_x64.dmg".into(),
+                size: 8_500_000,
+            },
+        ];
+        assert_eq!(
+            select_asset_for_channel(&assets, "macos-aarch64").map(|a| a.name.as_str()),
+            Some("Keepframe_2.1.0_aarch64.dmg")
+        );
+        assert_eq!(
+            select_asset_for_channel(&assets, "macos-x64").map(|a| a.name.as_str()),
+            Some("Keepframe_2.1.0_x64.dmg")
+        );
+
+        let fallback = vec![GitHubAsset {
+            name: "Keepframe_2.1.0_universal.dmg".into(),
+            browser_download_url: "https://github.com/leduc2404/keepframe/releases/download/v2.1.0/Keepframe_2.1.0_universal.dmg".into(),
+            size: 16_000_000,
+        }];
+        assert_eq!(
+            select_asset_for_channel(&fallback, "macos-aarch64").map(|a| a.name.as_str()),
+            Some("Keepframe_2.1.0_universal.dmg")
+        );
+        assert_eq!(
+            resolve_enclosing_app_bundle(Path::new("/Applications/Keepframe.app/Contents/MacOS/Keepframe")),
+            Some(PathBuf::from("/Applications/Keepframe.app"))
+        );
+        assert_eq!(
+            resolve_enclosing_app_bundle(Path::new("/usr/local/bin/keepframe")),
+            None
+        );
     }
 }

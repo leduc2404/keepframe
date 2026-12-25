@@ -17,7 +17,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useLocket } from "../lib/client-context.tsx";
 import { formatRelativeTimeVi } from "../lib/media-utils.ts";
-import { toggleDesktopWidget } from "../lib/runtime.ts";
+import { isMacPlatform, toggleDesktopWidget } from "../lib/runtime.ts";
 import { useAppUpdater } from "../lib/updater-context.tsx";
 import { getNoelCountdownLabel } from "../lib/widget-helpers.ts";
 import { AccountSwitcher } from "./AccountSwitcher.tsx";
@@ -42,14 +42,18 @@ interface AppShellProps {
   children: ReactNode;
 }
 
+const IS_MAC = isMacPlatform();
+const MOD_LABEL = IS_MAC ? "⌘" : "Ctrl K";
+const TAB_MOD_PREFIX = IS_MAC ? "⌘" : "Alt+";
+
 export const NAV_ITEMS: { id: AppTab; label: string; icon: typeof LayoutGrid; shortcut: string }[] =
   [
-    { id: "feed", label: "Bảng tin", icon: LayoutGrid, shortcut: "Alt+1" },
-    { id: "rollcall", label: "Rollcall", icon: Sparkles, shortcut: "Alt+2" },
-    { id: "studio", label: "Đăng Locket", icon: Camera, shortcut: "Alt+3" },
-    { id: "chat", label: "Tin nhắn", icon: MessageCircle, shortcut: "Alt+4" },
-    { id: "friends", label: "Bạn bè", icon: Users, shortcut: "Alt+5" },
-    { id: "settings", label: "Cài đặt", icon: Settings, shortcut: "Alt+6" },
+    { id: "feed", label: "Bảng tin", icon: LayoutGrid, shortcut: `${TAB_MOD_PREFIX}1` },
+    { id: "rollcall", label: "Rollcall", icon: Sparkles, shortcut: `${TAB_MOD_PREFIX}2` },
+    { id: "studio", label: "Đăng Locket", icon: Camera, shortcut: `${TAB_MOD_PREFIX}3` },
+    { id: "chat", label: "Tin nhắn", icon: MessageCircle, shortcut: `${TAB_MOD_PREFIX}4` },
+    { id: "friends", label: "Bạn bè", icon: Users, shortcut: `${TAB_MOD_PREFIX}5` },
+    { id: "settings", label: "Cài đặt", icon: Settings, shortcut: `${TAB_MOD_PREFIX}6` },
   ];
 
 export function AppShell({
@@ -259,18 +263,18 @@ export function AppShell({
           </div>
 
           <div className="relative z-10 flex shrink-0 items-center gap-2">
-            {/* Command Palette Trigger (Ctrl+K) */}
+            {/* Command Palette Trigger (Ctrl+K / ⌘K) */}
             <button
               type="button"
               onClick={onOpenCommandPalette}
-              aria-label="Mở bảng lệnh nhanh (Ctrl+K)"
-              title="Tìm bạn bè hoặc chạy lệnh nhanh (Ctrl+K)"
+              aria-label={`Mở bảng lệnh nhanh (${IS_MAC ? "⌘K" : "Ctrl+K"})`}
+              title={`Tìm bạn bè hoặc chạy lệnh nhanh (${IS_MAC ? "⌘K" : "Ctrl+K"})`}
               className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-panel)] px-2.5 py-1.5 text-xs text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
             >
               <Search className="h-3.5 w-3.5 text-[var(--text-muted)]" />
               <span className="hidden lg:inline">Tìm nhanh...</span>
               <kbd className="hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono-code text-[10px] text-[var(--text-muted)] sm:inline">
-                Ctrl K
+                {MOD_LABEL}
               </kbd>
             </button>
 

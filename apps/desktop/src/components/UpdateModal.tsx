@@ -275,7 +275,9 @@ export function UpdateModal() {
                     ? "Đang tải & xác thực..."
                     : updateInfo.canAutoInstall
                       ? "Tải & Cài đặt ngay"
-                      : "Tải gói .deb (SHA-256)"}
+                      : updateInfo.installChannel.startsWith("macos")
+                        ? "Tải gói .dmg (SHA-256)"
+                        : "Tải gói .deb (SHA-256)"}
                 </span>
               </button>
             ) : null}

@@ -278,6 +278,72 @@ mod linux_keyring {
     }
 }
 
+#[allow(dead_code)]
+fn extract_ioreg_platform_uuid(output: &str) -> Option<String> {
+    for line in output.lines() {
+        if line.contains("IOPlatformUUID") {
+            let after_eq = line.split('=').nth(1)?;
+            let trimmed = after_eq.trim().trim_matches('"');
+            if trimmed.len() >= 16
+                && trimmed
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+#[allow(dead_code)]
+fn derive_device_vault_key(platform_uuid: &str, uid: u32) -> Result<[u8; 32], String> {
+    use ring::hkdf::{KeyType, Salt, HKDF_SHA256};
+
+    struct Len32;
+    impl KeyType for Len32 {
+        fn len(&self) -> usize {
+            32
+        }
+    }
+
+    let salt = Salt::new(HKDF_SHA256, b"keepframe-macos-vault-v1");
+    let ikm = format!("{platform_uuid}:{uid}:keepframe-session-v1");
+    let prk = salt.extract(ikm.as_bytes());
+    let okm = prk
+        .expand(&[SESSION_ENC_AAD], Len32)
+        .map_err(|_| "Không thể sinh khóa mã hóa phiên macOS.".to_string())?;
+    let mut out = [0u8; 32];
+    okm.fill(&mut out)
+        .map_err(|_| "Không thể hoàn tất khóa mã hóa phiên macOS.".to_string())?;
+    Ok(out)
+}
+
+#[cfg(target_os = "macos")]
+mod macos_vault {
+    use super::{derive_device_vault_key, extract_ioreg_platform_uuid};
+    use std::process::{Command, Stdio};
+
+    /// Derives a zero-prompt device-bound AES-256-GCM key using macOS `IOPlatformUUID` + UID.
+    /// Avoids repeated macOS Keychain password prompts across ad-hoc signed app updates (`cdhash` changes).
+    pub fn device_key() -> Option<[u8; 32]> {
+        let out = Command::new("/usr/sbin/ioreg")
+            .args(["-rd1", "-c", "IOPlatformExpertDevice"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let uuid = extract_ioreg_platform_uuid(&stdout)?;
+        let uid = unsafe { libc::geteuid() };
+        derive_device_vault_key(&uuid, uid).ok()
+    }
+}
+
 fn protect_session_json(plaintext_json: &str) -> Result<String, String> {
     #[cfg(target_os = "windows")]
     {
@@ -309,7 +375,24 @@ fn protect_session_json(plaintext_json: &str) -> Result<String, String> {
         Ok(plaintext_json.to_string())
     }
 
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(key) = macos_vault::device_key() {
+            let (nonce, ciphertext) = encrypt_aes256_gcm(&key, plaintext_json.as_bytes())?;
+            let env = EncryptedSessionEnvelope {
+                format: SESSION_ENC_FORMAT.to_string(),
+                backend: "macos-device-aes256gcm".to_string(),
+                nonce: Some(BASE64.encode(nonce)),
+                ciphertext: BASE64.encode(ciphertext),
+            };
+            return serde_json::to_string_pretty(&env)
+                .map_err(|e| format!("Failed serializing encrypted session: {e}"));
+        }
+        // Fallback protected by 0600 POSIX permissions.
+        Ok(plaintext_json.to_string())
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
     {
         Ok(plaintext_json.to_string())
     }
@@ -362,6 +445,31 @@ fn unprotect_session_json(raw_stored: &str) -> Result<(String, bool), String> {
                         return Err(
                             "Phiên đăng nhập được mã hóa bằng Linux Keyring trên hệ điều hành khác."
                                 .to_string(),
+                        );
+                    }
+                }
+                "macos-device-aes256gcm" => {
+                    #[cfg(target_os = "macos")]
+                    {
+                        let key = macos_vault::device_key().ok_or_else(|| {
+                            "Không thể xác định khóa giải mã phiên macOS.".to_string()
+                        })?;
+                        let nonce_b64 = env
+                            .nonce
+                            .as_deref()
+                            .ok_or_else(|| "Thiếu nonce giải mã phiên.".to_string())?;
+                        let nonce = BASE64
+                            .decode(nonce_b64.trim())
+                            .map_err(|e| format!("Nonce phiên không hợp lệ: {e}"))?;
+                        let plain = decrypt_aes256_gcm(&key, &nonce, &ct)?;
+                        let text = String::from_utf8(plain)
+                            .map_err(|e| format!("Invalid UTF-8 in decrypted session: {e}"))?;
+                        return Ok((text, false));
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        return Err(
+                            "Phiên đăng nhập được mã hóa trên macOS khác.".to_string(),
                         );
                     }
                 }
@@ -1831,5 +1939,21 @@ mod tests {
         assert!(load_active_session_in_dir(&tmp).unwrap().is_none());
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn parses_ioreg_uuid_and_derives_stable_device_key() {
+        use super::{derive_device_vault_key, extract_ioreg_platform_uuid};
+
+        let sample = r#"
+  |   "IOPlatformUUID" = "A1B2C3D4-E5F6-7890-ABCD-EF1234567890"
+"#;
+        let uuid = extract_ioreg_platform_uuid(sample).expect("parse IOPlatformUUID");
+        assert_eq!(uuid, "A1B2C3D4-E5F6-7890-ABCD-EF1234567890");
+        let k1 = derive_device_vault_key(&uuid, 501).unwrap();
+        let k2 = derive_device_vault_key(&uuid, 501).unwrap();
+        let k3 = derive_device_vault_key(&uuid, 502).unwrap();
+        assert_eq!(k1, k2);
+        assert_ne!(k1, k3);
     }
 }

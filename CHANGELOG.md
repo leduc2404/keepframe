@@ -2,6 +2,22 @@
 
 All notable changes to **Keepframe** will be documented in this file.
 
+## [2.1.0] - 2026-12-25
+
+### Added
+- **macOS 13.3+ Desktop Support (Apple Silicon & Intel, zero-cost ad-hoc signed `.dmg`):**
+  - Native desktop-pinned Widget (`windows.rs`): `NSWindow` configured on the main thread with `NSNormalWindowLevel - 1` (`NSFloatingWindowLevel` when floating), `CanJoinAllSpaces | Stationary | IgnoresCycle`, transparent shadowless frame, `setHidesOnDeactivate(false)`, `setMovable(!locked)`, and Retina/notch-safe positioning via `Monitor::work_area()`.
+  - Native Dock reopen (`RunEvent::Reopen`), macOS Application Menu with `PredefinedMenuItem` `Edit` actions (`Cmd+C/V/X/A/Z` in `WKWebView`), monochrome Menu Bar template tray icon (`tray-template@2x.png`), Unix single-instance socket, and `LaunchAgent` autostart (`~/Library/LaunchAgents/com.keepframe.desktop.plist` with DMG `/Volumes/` guard).
+  - Rich native macOS notifications (`UNUserNotificationCenter` + `UNNotificationAttachment` preview + retained `KeepframeNotificationDelegate` click routing) with safe fallback when unbundled.
+  - Zero-prompt session vault encryption (`macos-device-aes256gcm` via `ring::hkdf` from `IOPlatformUUID` + `geteuid()`) to avoid repeated Keychain prompts across ad-hoc signed updates.
+  - Verified macOS Auto-Updater (`updater.rs`): matches `aarch64.dmg` / `x64.dmg` (fallback `universal.dmg`), verifies `SHA256SUMS.txt`, atomically swaps `Keepframe.app` via `hdiutil` + `ditto` with `.bak` rollback & quarantine clearing (falling back to `open <dmg>` when non-writable).
+  - macOS icons (`icon.icns`, `tray-template.png` / `@2x`), `Info.plist` (Camera/Mic TCC descriptions), `Entitlements.plist`, frontend `⌘K` / `⌘1…6` / `Option+1…6` (`e.code`) shortcuts, and GitHub Actions CI/Release jobs (`macos-latest` + `macos-15-intel`).
+
+### Performance & UX
+- **Instant-Swap Widget Avatar Cache (`SmartAvatar` + `warmAvatarCache`):**
+  - Eliminated the >1s avatar lag behind photo transitions in Desktop Widget 2.0 by adding a bounded 64-entry pre-decoded avatar LRU (`media-cache.ts`), separating avatar cache warming from moment photo batches (so 30 feed photos never truncate friend avatars), prefetching avatars across `activeIndex - 2 .. activeIndex + 3`, warming avatars on cross-window IPC updates, and rendering `SmartAvatar` with synchronous `kfmedia://` lookup + `key={effectiveSrc}` so the previous person's avatar never lingers on screen.
+  - Separated `data-tauri-drag-region` from the clickable Widget author pill button so clicks open Widget 2.0 controls reliably on macOS `WKWebView`.
+
 ## [2.0.1] - 2026-12-20
 
 ### Performance & Battery Optimization

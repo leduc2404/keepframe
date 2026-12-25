@@ -30,7 +30,7 @@ import {
   saveCachedMoments,
   saveCachedProfile,
 } from "./cache-db.ts";
-import { clearSmartMediaCache, warmMediaCacheForUrls } from "./media-cache.ts";
+import { clearSmartMediaCache, warmAvatarCache, warmMediaCacheForUrls } from "./media-cache.ts";
 import { toValidDate } from "./media-utils.ts";
 import {
   type DesktopFirebaseKeyConfig,
@@ -424,11 +424,16 @@ export function LocketProvider({ children }: { children: ReactNode }) {
       if (cachedProf) setProfile(cachedProf);
       if (cachedFriends.length > 0) setFriends(cachedFriends);
       if (cachedMoments.length > 0) {
-        void warmMediaCacheForUrls(
+        void warmAvatarCache(
           [
-            ...cachedMoments.map((m) => m.thumbnailUrl ?? m.imageUrl),
+            cachedProf?.profilePictureUrl,
+            ...cachedMoments.map((m) => m.author?.profilePictureUrl),
             ...cachedFriends.map((f) => f.profile?.profilePictureUrl),
           ],
+          64,
+        );
+        void warmMediaCacheForUrls(
+          cachedMoments.map((m) => m.thumbnailUrl ?? m.imageUrl),
           18,
         );
         setMoments((prev) => {
@@ -528,11 +533,16 @@ export function LocketProvider({ children }: { children: ReactNode }) {
         cursorsByKeyRef.current.set("__all__", liveFeed.nextSyncToken);
         setKeyExhausted("__all__", liveFeed.exhausted);
         if (liveFeed.items.length > 0) {
-          void warmMediaCacheForUrls(
+          void warmAvatarCache(
             [
-              ...liveFeed.items.map((m) => m.thumbnailUrl ?? m.imageUrl),
+              liveProfile?.profilePictureUrl,
+              ...liveFeed.items.map((m) => m.author?.profilePictureUrl),
               ...(liveFriends ?? []).map((f) => f.profile?.profilePictureUrl),
             ],
+            64,
+          );
+          void warmMediaCacheForUrls(
+            liveFeed.items.map((m) => m.thumbnailUrl ?? m.imageUrl),
             24,
           );
           setMoments((prev) => {
@@ -718,6 +728,12 @@ export function LocketProvider({ children }: { children: ReactNode }) {
       }
       if (Array.isArray(payload?.moments)) {
         const hydrated = payload.moments.map(hydrateMomentDates);
+        if (hydrated.length > 0) {
+          void warmAvatarCache(
+            hydrated.map((m) => m.author?.profilePictureUrl),
+            64,
+          );
+        }
         if (payload.replace || hydrated.length === 0) {
           setMoments(hydrated);
           newestUidRef.current = hydrated[0]?.momentUid ?? null;
@@ -749,6 +765,12 @@ export function LocketProvider({ children }: { children: ReactNode }) {
       }
       if (Array.isArray(payload?.friends)) {
         setFriends(payload.friends);
+        if (payload.friends.length > 0) {
+          void warmAvatarCache(
+            payload.friends.map((f) => f.profile?.profilePictureUrl),
+            64,
+          );
+        }
       }
     }).then((fn) => {
       if (disposed) fn();
@@ -839,6 +861,10 @@ export function LocketProvider({ children }: { children: ReactNode }) {
         cursorsByKeyRef.current.set(key, res.nextSyncToken);
         setKeyExhausted(key, res.exhausted);
         if (res.items.length > 0) {
+          void warmAvatarCache(
+            res.items.map((m) => m.author?.profilePictureUrl),
+            64,
+          );
           void warmMediaCacheForUrls(
             res.items.map((m) => m.thumbnailUrl ?? m.imageUrl),
             20,

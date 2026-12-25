@@ -194,8 +194,12 @@ function DesktopRouter() {
         return;
       }
 
-      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key >= "1" && e.key <= "6") {
-        const targetNav = NAV_ITEMS[Number(e.key) - 1];
+      const digitMatch = /^Digit([1-6])$/.exec(e.code);
+      const isTabShortcut =
+        digitMatch !== null &&
+        ((e.altKey && !e.ctrlKey && !e.metaKey) || (e.metaKey && !e.ctrlKey && !e.altKey));
+      if (isTabShortcut && digitMatch) {
+        const targetNav = NAV_ITEMS[Number(digitMatch[1]) - 1];
         if (targetNav) {
           e.preventDefault();
           if (targetNav.id !== "feed") setFeedFriendUid(null);

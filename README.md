@@ -5,7 +5,7 @@
 <h1 align="center">Keepframe</h1>
 
 <p align="center">
-  <strong>Native desktop client &amp; desktop-pinned widget for Windows &amp; Ubuntu, compatible with Locket Camera.</strong>
+  <strong>Native desktop client &amp; desktop-pinned widget for Windows, Ubuntu &amp; macOS, compatible with Locket Camera.</strong>
 </p>
 
 <p align="center">
@@ -16,6 +16,7 @@
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-Native-DEA584.svg?style=flat-square&logo=rust&logoColor=black" alt="Rust" /></a>
   <a href="#download"><img src="https://img.shields.io/badge/Windows-3.9_MB-0078D6.svg?style=flat-square&logo=windows&logoColor=white" alt="Windows" /></a>
   <a href="#download"><img src="https://img.shields.io/badge/Ubuntu-22.04%2B-E95420.svg?style=flat-square&logo=ubuntu&logoColor=white" alt="Ubuntu" /></a>
+  <a href="#download"><img src="https://img.shields.io/badge/macOS-13.3%2B-000000.svg?style=flat-square&logo=apple&logoColor=white" alt="macOS" /></a>
 </p>
 
 <p align="center">
@@ -46,11 +47,11 @@
 
 ## Features
 
-- **Desktop-Pinned Widget:** Pins behind app windows on Windows (`HWND_BOTTOM`) and Ubuntu X11/XWayland. Supports `S / M / L` sizes, `Obsidian` / `Polaroid` / `Ambient` frames, friend pinning, quick reactions, and inline replies.
+- **Desktop-Pinned Widget:** Pins behind app windows on Windows (`HWND_BOTTOM`), Ubuntu X11/XWayland, and macOS (`NSWindow` `Normal-1` + `Stationary` + `CanJoinAllSpaces`). Supports `S / M / L` sizes, `Obsidian` / `Polaroid` / `Ambient` frames, friend pinning, quick reactions, and inline replies.
 - **Full Desktop Experience:** Date-grouped feed, Story-style friend rail, Rollcall weekly recap, 1:1 Studio photo/video composer, Leica-style Lightbox, `Ctrl+K` Command Palette, and offline QR invite cards.
-- **Real-Time Chat & Multi-Account:** Native WebSocket chat with desktop notifications (Windows Toast / Linux `notify-rust`) and seamless switching across multiple accounts.
+- **Real-Time Chat & Multi-Account:** Native WebSocket chat with rich desktop notifications (Windows Toast / Linux `notify-rust` / macOS `UNUserNotificationCenter`) and seamless switching across multiple accounts.
 - **Privacy-First & BYOK:** Direct HTTPS/WSS connections from your machine — zero relay servers, zero telemetry, zero bundled API keys. Built-in local extractor verifies keys from official `.apk` / `.xapk` / `.apkm` / `.ipa` packages without uploading them.
-- **Lightweight & Local-First:** Built with Tauri v2, Rust, and React 19 (`3.9 MB` Windows installer). Encrypted credential storage (DPAPI / Secret Service + AES-256-GCM) and local disk/IndexedDB caching.
+- **Lightweight & Local-First:** Built with Tauri v2, Rust, and React 19 (`3.9 MB` Windows installer). Encrypted credential storage (DPAPI / Secret Service / macOS device-bound AES-256-GCM) and local disk/IndexedDB caching.
 - **Verified Auto-Updater & Themes:** In-app GitHub Releases updater with `SHA256SUMS.txt` verification, `Obsidian Darkroom` default theme, and seasonal `Noel` theme.
 
 ---
@@ -60,25 +61,44 @@
 ### Windows 10 / 11 (x64)
 
 Download from **[GitHub Releases](https://github.com/leduc2404/keepframe/releases/latest)**:
-- `Keepframe_2.0.1_x64-setup.exe` (`3.9 MB` — recommended)
-- `Keepframe_2.0.1_x64_en-US.msi` (`5.1 MB`)
+- `Keepframe_2.1.0_x64-setup.exe` (`3.9 MB` — recommended)
+- `Keepframe_2.1.0_x64_en-US.msi` (`5.1 MB`)
 
 > **SmartScreen note:** Windows installers are currently unsigned. If prompted with *"Windows protected your PC"*, click **More info → Run anyway**. You can verify integrity against `SHA256SUMS.txt`:
 > ```powershell
-> Get-FileHash .\Keepframe_2.0.1_x64-setup.exe -Algorithm SHA256
+> Get-FileHash .\Keepframe_2.1.0_x64-setup.exe -Algorithm SHA256
 > ```
 
 ### Ubuntu 22.04 / 24.04+ (x64)
 
 ```bash
 # Recommended (.deb)
-sudo apt install ./Keepframe_2.0.1_amd64.deb
+sudo apt install ./Keepframe_2.1.0_amd64.deb
 
 # Or portable AppImage (requires libfuse2t64 on Ubuntu 24.04+)
-chmod +x Keepframe_2.0.1_amd64.AppImage && ./Keepframe_2.0.1_amd64.AppImage
+chmod +x Keepframe_2.1.0_amd64.AppImage && ./Keepframe_2.1.0_amd64.AppImage
 ```
 
 On GNOME Wayland, use `KEEPFRAME_FORCE_X11=1 keepframe-desktop` or an **Ubuntu on Xorg** session for desktop-pinned coordinates.
+
+### macOS 13.3+ (Apple Silicon & Intel)
+
+Download from **[GitHub Releases](https://github.com/leduc2404/keepframe/releases/latest)**:
+- `Keepframe_2.1.0_aarch64.dmg` (Apple Silicon — M1/M2/M3/M4)
+- `Keepframe_2.1.0_x64.dmg` (Intel Macs)
+
+Open the `.dmg`, drag **Keepframe.app** into **Applications**, and verify integrity against `SHA256SUMS.txt` if desired:
+```bash
+shasum -a 256 ~/Downloads/Keepframe_*.dmg
+```
+
+> **Gatekeeper note (ad-hoc signed, \$0 release):** Because Keepframe is currently ad-hoc signed without a paid Apple Developer ID notarization, macOS Sequoia (15+) requires a one-time approval on first launch:
+> - **GUI:** Try opening Keepframe → click **Done** → **System Settings → Privacy & Security → Security → Open Anyway**.
+> - **Or Terminal (1 line):**
+> ```bash
+> xattr -cr /Applications/Keepframe.app
+> ```
+> Subsequent in-app updates downloaded by Keepframe's SHA-256 updater do not trigger quarantine prompts. Optional video compression (`> 6 MB`) uses Homebrew FFmpeg (`brew install ffmpeg`).
 
 ### First-Run Setup
 

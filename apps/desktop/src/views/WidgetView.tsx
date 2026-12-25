@@ -29,13 +29,13 @@ import {
   NoelWidgetLights,
 } from "../components/NoelDecorations.tsx";
 import { OverlayPill } from "../components/OverlayPill.tsx";
-import { SmartMediaImage } from "../components/SmartMediaImage.tsx";
+import { SmartAvatar, SmartMediaImage } from "../components/SmartMediaImage.tsx";
 import {
   type WidgetFrameTheme,
   type WidgetIdleOpacity,
   useLocket,
 } from "../lib/client-context.tsx";
-import { prefetchAdjacentMoments } from "../lib/media-cache.ts";
+import { prefetchAdjacentMoments, warmAvatarCache } from "../lib/media-cache.ts";
 import { formatRelativeTimeVi, sanitizeTrustedMediaUrl } from "../lib/media-utils.ts";
 import {
   type PlatformInfo,
@@ -63,6 +63,7 @@ export function WidgetView() {
   const {
     client,
     uid,
+    profile,
     authStatus,
     friends,
     moments,
@@ -202,11 +203,43 @@ export function WidgetView() {
     loadMoreFeed,
   ]);
 
-  useEffect(() => {
-    if (visibleMoments.length > 1) {
-      prefetchAdjacentMoments(visibleMoments, index);
+  const avatarByUid = useMemo(() => {
+    const map = new Map<string, string>();
+    if (uid && profile?.profilePictureUrl) {
+      map.set(uid, profile.profilePictureUrl);
     }
-  }, [visibleMoments, index]);
+    for (const f of friends) {
+      const pic = f.profile?.profilePictureUrl;
+      if (pic) map.set(f.uid, pic);
+    }
+    return map;
+  }, [uid, profile?.profilePictureUrl, friends]);
+
+  const widgetAvatarUrls = useMemo(() => {
+    const urls: Array<string | null | undefined> = [];
+    for (const m of visibleMoments) {
+      urls.push(m.author?.profilePictureUrl ?? avatarByUid.get(m.userUid));
+    }
+    if (profile?.profilePictureUrl) {
+      urls.push(profile.profilePictureUrl);
+    }
+    for (const f of friends) {
+      urls.push(f.profile?.profilePictureUrl);
+    }
+    return urls;
+  }, [visibleMoments, friends, profile?.profilePictureUrl, avatarByUid]);
+
+  useEffect(() => {
+    if (widgetAvatarUrls.length > 0) {
+      void warmAvatarCache(widgetAvatarUrls, 64);
+    }
+  }, [widgetAvatarUrls]);
+
+  useEffect(() => {
+    if (visibleMoments.length > 0) {
+      prefetchAdjacentMoments(visibleMoments, index, avatarByUid);
+    }
+  }, [visibleMoments, index, avatarByUid]);
 
   useEffect(() => {
     return () => {
@@ -224,7 +257,9 @@ export function WidgetView() {
   const active = visibleMoments[index] ?? visibleMoments[0] ?? null;
   const isOwnMoment = Boolean(active && uid && active.userUid === uid);
   const authorName = active?.author?.displayName ?? "Keepframe Widget";
-  const authorAvatar = sanitizeTrustedMediaUrl(active?.author?.profilePictureUrl);
+  const authorAvatar = sanitizeTrustedMediaUrl(
+    active?.author?.profilePictureUrl ?? (active ? avatarByUid.get(active.userUid) : null),
+  );
   const safeVideoUrl = sanitizeTrustedMediaUrl(active?.videoUrl);
   const safePosterUrl = sanitizeTrustedMediaUrl(active?.thumbnailUrl);
   const safeImageUrl = sanitizeTrustedMediaUrl(active?.imageUrl ?? active?.thumbnailUrl);
@@ -689,7 +724,6 @@ export function WidgetView() {
                 {!isPolaroid ? (
                   <button
                     type="button"
-                    {...dragProps}
                     onClick={() => setControlsOpen(true)}
                     title={
                       pinnedFriendUid
@@ -707,28 +741,18 @@ export function WidgetView() {
                     }`}
                   >
                     <div className="relative shrink-0">
-                      {authorAvatar ? (
-                        <img
-                          src={authorAvatar}
-                          alt={authorName}
-                          referrerPolicy="no-referrer"
-                          className={`${sizeTokens.avatarSizeClass} rounded-full object-cover ${
-                            pinnedFriendUid
-                              ? "ring-2 ring-[var(--accent-amber)]"
-                              : "ring-2 ring-white/80"
-                          }`}
-                        />
-                      ) : (
-                        <div
-                          className={`flex ${sizeTokens.avatarSizeClass} items-center justify-center rounded-full bg-[var(--accent-amber)] text-[11px] font-bold text-[var(--accent-ink)] ring-2 ring-white/75`}
-                        >
-                          {active ? (
-                            authorName.slice(0, 1).toUpperCase()
-                          ) : (
-                            <KeepframeLogo className="h-4 w-4" />
-                          )}
-                        </div>
-                      )}
+                      <SmartAvatar
+                        src={authorAvatar}
+                        alt={authorName}
+                        fallbackText={active ? authorName.slice(0, 1).toUpperCase() : undefined}
+                        fallbackNode={active ? undefined : <KeepframeLogo className="h-4 w-4" />}
+                        wrapperClassName={`${sizeTokens.avatarSizeClass} ${
+                          pinnedFriendUid
+                            ? "ring-2 ring-[var(--accent-amber)]"
+                            : "ring-2 ring-white/80"
+                        }`}
+                        fallbackClassName="bg-[var(--accent-amber)] text-[11px] font-bold text-[var(--accent-ink)]"
+                      />
                       {pinnedFriendUid ? (
                         <span
                           aria-label="Đã ghim VIP"
@@ -972,24 +996,19 @@ export function WidgetView() {
                   className="flex min-w-0 flex-1 items-center gap-2 text-left"
                 >
                   <div className="relative shrink-0">
-                    {authorAvatar ? (
-                      <img
-                        src={authorAvatar}
-                        alt={authorName}
-                        referrerPolicy="no-referrer"
-                        className={`h-6 w-6 rounded-full object-cover ${
-                          pinnedFriendUid
-                            ? "ring-2 ring-[var(--accent-amber)]"
-                            : isNoel
-                              ? "ring-1 ring-[rgba(224,240,255,0.4)]"
-                              : "ring-1 ring-white/25"
-                        }`}
-                      />
-                    ) : (
-                      <div className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--accent-amber-soft)] text-[10px] font-bold text-[var(--accent-amber)]">
-                        {authorName.slice(0, 1).toUpperCase()}
-                      </div>
-                    )}
+                    <SmartAvatar
+                      src={authorAvatar}
+                      alt={authorName}
+                      fallbackText={authorName.slice(0, 1).toUpperCase()}
+                      wrapperClassName={`h-6 w-6 ${
+                        pinnedFriendUid
+                          ? "ring-2 ring-[var(--accent-amber)]"
+                          : isNoel
+                            ? "ring-1 ring-[rgba(224,240,255,0.4)]"
+                            : "ring-1 ring-white/25"
+                      }`}
+                      fallbackClassName="bg-[var(--accent-amber-soft)] text-[10px] font-bold text-[var(--accent-amber)]"
+                    />
                     {isNoel ? (
                       <NoelSantaHat className="absolute right-0 -top-[5.5px] h-[13px] w-[16px] rotate-[12deg]" />
                     ) : null}

@@ -23,6 +23,12 @@ export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+export function isMacPlatform(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent.toLowerCase();
+  return ua.includes("mac os x") || ua.includes("macintosh");
+}
+
 function uint8ToBase64(bytes: Uint8Array): string {
   const CHUNK = 0x8000;
   let binary = "";
@@ -395,7 +401,14 @@ export interface UpdateProgressPayload {
 }
 
 export interface UpdateApplyResult {
-  action: "installer_launched" | "appimage_restarted" | "manual_deb" | "downloaded" | string;
+  action:
+    | "installer_launched"
+    | "appimage_restarted"
+    | "macos_restarted"
+    | "dmg_opened"
+    | "manual_deb"
+    | "downloaded"
+    | string;
   version: string;
   verifiedSha256: string;
   downloadedPath: string;
@@ -524,8 +537,8 @@ export async function updateTrayAccountTooltip(label: string | null): Promise<vo
 export async function checkForAppUpdate(): Promise<UpdateCheckResult> {
   if (!isTauriRuntime()) {
     return {
-      currentVersion: "2.0.1",
-      latestVersion: "2.0.1",
+      currentVersion: "2.1.0",
+      latestVersion: "2.1.0",
       hasUpdate: false,
       releaseUrl: "https://github.com/leduc2404/keepframe/releases",
       releaseNotes: "",

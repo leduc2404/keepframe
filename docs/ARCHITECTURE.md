@@ -1,6 +1,6 @@
 # Keepframe Architecture
 
-Keepframe is structured as a Bun workspace monorepo combining a strict TypeScript protocol SDK, a headless CLI, a React 19 desktop frontend, and a cross-platform Rust/Tauri v2 native host supporting **Windows 10/11** and **Ubuntu / Linux (x64)**.
+Keepframe is structured as a Bun workspace monorepo combining a strict TypeScript protocol SDK, a headless CLI, a React 19 desktop frontend, and a cross-platform Rust/Tauri v2 native host supporting **Windows 10/11**, **Ubuntu / Linux (x64)**, and **macOS 13.3+ (Apple Silicon & Intel)**.
 
 ## 1. Repository Layout
 
@@ -31,7 +31,7 @@ keepframe/
 
 ## 2. Multi-Window & Cross-Platform Desktop Widget Model
 
-Keepframe runs two distinct WebView windows (WebView2 on Windows, WebKitGTK 4.1 on Ubuntu/Linux) managed by a single unified Rust host (`apps/desktop/src-tauri/`):
+Keepframe runs two distinct WebView windows (WebView2 on Windows, WebKitGTK 4.1 on Ubuntu/Linux, WKWebView on macOS) managed by a single unified Rust host (`apps/desktop/src-tauri/`):
 
 1. **Main Window (`main`)**: Full desktop client (`Feed`, `Rollcall`, `Studio`, `Chat`, `Friends`, `Settings`). Closing the window hides it to the system tray when background mode is active so the desktop widget remains alive.
 2. **Desktop Widget (`widget`, `356×384`)**: Frameless, rounded-corner full-bleed photo frame with a subtle corner author avatar and hover-only interaction bar.
@@ -49,6 +49,13 @@ Keepframe runs two distinct WebView windows (WebView2 on Windows, WebKitGTK 4.1 
   - **XDG Autostart**: Writes/removes `~/.config/autostart/keepframe.desktop` with `--background` and prefers `$APPIMAGE` over temporary `/tmp/.mount_*` paths when running from an AppImage.
   - **Native WebP Fallback (`media.rs`)**: Because WebKitGTK silently falls back to PNG on `canvas.toBlob("image/webp")`, `media-utils.ts` validates the 12-byte `RIFF....WEBP` magic header and routes non-WebP blobs through Rust `libwebp` (`encode_image_to_webp`) for identical lossy WebP compression across platforms.
   - **Sensitive Storage Permissions (`storage.rs`)**: Enforces `0600` POSIX permissions on `session.json` and `config.json`.
+- **macOS (`#[cfg(target_os = "macos")]`)**:
+  - **Desktop Pinning & Space Persistence (`windows.rs`)**: Uses `objc2` AppKit calls dispatched on the main thread to configure `NSWindow` with `setOpaque(false)`, `setHasShadow(false)`, `setHidesOnDeactivate(false)`, `setLevel(NSNormalWindowLevel - 1)` in `desktop` mode (`NSFloatingWindowLevel` in `floating`), and `CanJoinAllSpaces | Stationary | IgnoresCycle` so the widget stays anchored beneath app windows across Spaces and survives Show Desktop (`F11`) / Sonoma wallpaper clicks while preserving full keyboard focus for inline replies. Default positioning uses `Monitor::work_area()` and `scale_factor()` to respect Retina scaling and MacBook notches.
+  - **App Lifecycle, Dock & Menu (`lib.rs`, `tray.rs`)**: Handles `RunEvent::Reopen` so clicking the Dock icon restores the hidden main window, installs a standard macOS Application Menu (`Edit` with `PredefinedMenuItem` so `Cmd+C`/`Cmd+V`/`Cmd+X`/`Cmd+A` work in `WKWebView`), and renders a monochrome template icon (`tray-template@2x.png`, `icon_as_template(true)`) on the Menu Bar.
+  - **Single-Instance & LaunchAgent Autostart (`windows.rs`)**: Reuses the Unix domain socket lock in `~/Library/Application Support/com.keepframe.desktop/instance.sock` (`0700`/`0600`), and manages `~/Library/LaunchAgents/com.keepframe.desktop.plist` with `--background` (refusing `/Volumes/...` DMG mounts).
+  - **Rich Notifications (`notifications.rs`)**: Uses `UNUserNotificationCenter` (`objc2` + `block2`) with `UNNotificationAttachment` previews and a retained `KeepframeNotificationDelegate` routing clicks to `locket:navigate-tab` (falling back to `tauri-plugin-notification` when unbundled).
+  - **Zero-Prompt Vault & Auto-Updater (`storage.rs`, `updater.rs`)**: Encrypts session files at rest with `macos-device-aes256gcm` (`ring::hkdf` from `IOPlatformUUID` + `geteuid()`, avoiding Keychain prompts across ad-hoc updates) and verifies macOS `.dmg` releases against `SHA256SUMS.txt` with atomic `.app` swap via `hdiutil` + `ditto` (falling back to `open <dmg>` when non-writable).
+  - **Ad-Hoc Signing & Hardware Permissions (`Info.plist`, `Entitlements.plist`, `tauri.conf.json`)**: Configures `NSCameraUsageDescription`, `NSMicrophoneUsageDescription`, `minimumSystemVersion: "13.3"`, and `signingIdentity: "-"`.
 
 ## 3. Performance & Bundle Engineering
 

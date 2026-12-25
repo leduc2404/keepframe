@@ -5,7 +5,7 @@
 <h1 align="center">Keepframe</h1>
 
 <p align="center">
-  <strong>Ứng dụng desktop native &amp; Widget ghim màn hình cho Windows &amp; Ubuntu, tương thích với Locket Camera.</strong>
+  <strong>Ứng dụng desktop native &amp; Widget ghim màn hình cho Windows, Ubuntu &amp; macOS, tương thích với Locket Camera.</strong>
 </p>
 
 <p align="center">
@@ -16,6 +16,7 @@
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-Native-DEA584.svg?style=flat-square&logo=rust&logoColor=black" alt="Rust" /></a>
   <a href="#tải-về"><img src="https://img.shields.io/badge/Windows-3.9_MB-0078D6.svg?style=flat-square&logo=windows&logoColor=white" alt="Windows" /></a>
   <a href="#tải-về"><img src="https://img.shields.io/badge/Ubuntu-22.04%2B-E95420.svg?style=flat-square&logo=ubuntu&logoColor=white" alt="Ubuntu" /></a>
+  <a href="#tải-về"><img src="https://img.shields.io/badge/macOS-13.3%2B-000000.svg?style=flat-square&logo=apple&logoColor=white" alt="macOS" /></a>
 </p>
 
 <p align="center">
@@ -46,11 +47,11 @@
 
 ## Tính năng chính
 
-- **Widget ghim màn hình:** Ghim xuống dưới cửa sổ ứng dụng trên Windows (`HWND_BOTTOM`) và Ubuntu X11/XWayland. Tuỳ chỉnh cỡ `S / M / L`, 3 khung `Obsidian` / `Polaroid` / `Ambient`, ghim bạn thân, thả cảm xúc và trả lời nhanh.
+- **Widget ghim màn hình:** Ghim xuống dưới cửa sổ ứng dụng trên Windows (`HWND_BOTTOM`), Ubuntu X11/XWayland và macOS (`NSWindow` `Normal-1` + `Stationary` + `CanJoinAllSpaces`). Tuỳ chỉnh cỡ `S / M / L`, 3 khung `Obsidian` / `Polaroid` / `Ambient`, ghim bạn thân, thả cảm xúc và trả lời nhanh.
 - **Trải nghiệm Desktop đầy đủ:** Bảng tin nhóm theo ngày, dải avatar bạn bè kiểu Story, Rollcall tổng kết tuần, Studio cắt khung 1:1, Lightbox xem ảnh, tìm kiếm `Ctrl+K`, và tạo thẻ QR mời bạn ngoại tuyến.
-- **Chat thời gian thực & Đa tài khoản:** Nhắn tin qua WebSocket, thông báo native (Windows Toast / Linux `notify-rust`), chuyển đổi nhanh nhiều tài khoản.
+- **Chat thời gian thực & Đa tài khoản:** Nhắn tin qua WebSocket, thông báo native có ảnh (Windows Toast / Linux `notify-rust` / macOS `UNUserNotificationCenter`), chuyển đổi nhanh nhiều tài khoản.
 - **Riêng tư & BYOK:** Kết nối trực tiếp HTTPS/WSS từ máy bạn — không proxy trung gian, không telemetry, không nhúng sẵn API key. Hỗ trợ trích xuất và xác thực key cục bộ từ file `.apk` / `.xapk` / `.apkm` / `.ipa` gốc.
-- **Gọn nhẹ & Local-First:** Xây dựng trên Tauri v2, Rust và React 19 (bộ cài Windows chỉ `3.9 MB`). Mã hoá token bằng kho bảo mật hệ điều hành (DPAPI / Secret Service + AES-256-GCM) và lưu đệm cục bộ.
+- **Gọn nhẹ & Local-First:** Xây dựng trên Tauri v2, Rust và React 19 (bộ cài Windows chỉ `3.9 MB`). Mã hoá token cục bộ (DPAPI / Secret Service / macOS device-bound AES-256-GCM) và lưu đệm cục bộ.
 - **Tự động cập nhật & Theme:** Cập nhật ngay trong ứng dụng với xác thực `SHA256SUMS.txt`, đi kèm giao diện `Obsidian Darkroom` và theme mùa lễ `Noel`.
 
 ---
@@ -60,25 +61,51 @@
 ### Windows 10 / 11 (x64)
 
 Tải tại **[GitHub Releases](https://github.com/leduc2404/keepframe/releases/latest)**:
-- `Keepframe_2.0.1_x64-setup.exe` (`3.9 MB` — khuyên dùng)
-- `Keepframe_2.0.1_x64_en-US.msi` (`5.1 MB`)
+
+- `Keepframe_2.1.0_x64-setup.exe` (`3.9 MB` — khuyên dùng)
+- `Keepframe_2.1.0_x64_en-US.msi` (`5.1 MB`)
 
 > **Lưu ý SmartScreen:** Bộ cài Windows hiện chưa ký chữ ký số. Nếu Windows hiện *"Windows protected your PC"*, bấm **More info → Run anyway**. Bạn có thể đối chiếu mã băm với `SHA256SUMS.txt`:
+>
 > ```powershell
-> Get-FileHash .\Keepframe_2.0.1_x64-setup.exe -Algorithm SHA256
+> Get-FileHash .\Keepframe_2.1.0_x64-setup.exe -Algorithm SHA256
 > ```
 
 ### Ubuntu 22.04 / 24.04+ (x64)
 
 ```bash
 # Khuyên dùng (.deb)
-sudo apt install ./Keepframe_2.0.1_amd64.deb
+sudo apt install ./Keepframe_2.1.0_amd64.deb
 
 # Hoặc AppImage (Ubuntu 24.04+ cần cài thêm libfuse2t64)
-chmod +x Keepframe_2.0.1_amd64.AppImage && ./Keepframe_2.0.1_amd64.AppImage
+chmod +x Keepframe_2.1.0_amd64.AppImage && ./Keepframe_2.1.0_amd64.AppImage
 ```
 
 Trên GNOME Wayland, chạy `KEEPFRAME_FORCE_X11=1 keepframe-desktop` hoặc đăng nhập phiên **Ubuntu on Xorg** để ghim cố định toạ độ Widget.
+
+### macOS 13.3+ (Apple Silicon & Intel)
+
+Tải tại **[GitHub Releases](https://github.com/leduc2404/keepframe/releases/latest)**:
+
+- `Keepframe_2.1.0_aarch64.dmg` (Apple Silicon — M1/M2/M3/M4)
+- `Keepframe_2.1.0_x64.dmg` (Intel Mac)
+
+Mở file `.dmg`, kéo **Keepframe.app** vào thư mục **Applications**. Kiểm tra mã băm với `SHA256SUMS.txt` nếu cần:
+
+```bash
+shasum -a 256 ~/Downloads/Keepframe_*.dmg
+```
+
+> **Lưu ý Gatekeeper (ký ad-hoc miễn phí):** Do Keepframe chưa đăng ký chứng chỉ Apple Developer ID notarization trả phí, trên macOS Sequoia (15+) bạn chỉ cần duyệt mở 1 lần duy nhất:
+>
+> - **Giao diện:** Mở Keepframe → bấm **Done** → vào **System Settings → Privacy & Security → Security → Open Anyway**.
+> - **Hoặc Terminal (1 dòng):**
+>
+> ```bash
+> xattr -cr /Applications/Keepframe.app
+> ```
+>
+> Các bản cập nhật tải trực tiếp trong app (có xác thực `SHA256SUMS.txt`) sẽ không bị gắn cờ quarantine. Để nén video `> 6 MB` trong Studio, cài thêm FFmpeg qua `brew install ffmpeg`.
 
 ### Thiết lập lần đầu
 

@@ -18,7 +18,7 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type AppThemePreset, useLocket } from "../lib/client-context.tsx";
 import { sanitizeTrustedMediaUrl } from "../lib/media-utils.ts";
-import { toggleDesktopWidget } from "../lib/runtime.ts";
+import { isMacPlatform, toggleDesktopWidget } from "../lib/runtime.ts";
 import { useAppUpdater } from "../lib/updater-context.tsx";
 import type { AppTab } from "./AppShell.tsx";
 import { NoelCardSnowDrift, NoelCornerFrost, NoelSnowflakeMark } from "./NoelDecorations.tsx";
@@ -43,6 +43,11 @@ interface CommandEntry {
   icon: ReactNode;
   run: () => void;
 }
+
+const IS_MAC = isMacPlatform();
+const TAB_MOD_PREFIX = IS_MAC ? "⌘" : "Alt+";
+const CMD_KEY_LABEL = IS_MAC ? "⌘K" : "Ctrl + K";
+const SUBMIT_KEY_LABEL = IS_MAC ? "⌘Enter" : "Ctrl + Enter";
 
 const THEME_LABELS: Record<AppThemePreset, string> = {
   obsidian: "Obsidian (Đen chuẩn)",
@@ -92,7 +97,7 @@ export function CommandPalette({
         title: "Bảng tin",
         subtitle: "Xem khoảnh khắc từ bạn bè",
         keywords: "bang tin feed gallery anh video",
-        shortcut: "Alt+1",
+        shortcut: `${TAB_MOD_PREFIX}1`,
         icon: <LayoutGrid className="h-4 w-4" />,
         run: () => onSelectTab("feed"),
       },
@@ -102,7 +107,7 @@ export function CommandPalette({
         title: "Rollcall",
         subtitle: "Tổng kết khoảnh khắc hàng tuần",
         keywords: "rollcall recap tuan weekly",
-        shortcut: "Alt+2",
+        shortcut: `${TAB_MOD_PREFIX}2`,
         icon: <Sparkles className="h-4 w-4" />,
         run: () => onSelectTab("rollcall"),
       },
@@ -112,7 +117,7 @@ export function CommandPalette({
         title: "Đăng Locket mới",
         subtitle: "Chụp ảnh webcam hoặc tải ảnh/video",
         keywords: "studio dang locket camera upload anh video",
-        shortcut: "Alt+3",
+        shortcut: `${TAB_MOD_PREFIX}3`,
         icon: <Camera className="h-4 w-4" />,
         run: () => onSelectTab("studio"),
       },
@@ -122,7 +127,7 @@ export function CommandPalette({
         title: "Tin nhắn",
         subtitle: "Trò chuyện trực tiếp thời gian thực",
         keywords: "tin nhan chat message dm",
-        shortcut: "Alt+4",
+        shortcut: `${TAB_MOD_PREFIX}4`,
         icon: <MessageCircle className="h-4 w-4" />,
         run: () => onSelectTab("chat"),
       },
@@ -132,7 +137,7 @@ export function CommandPalette({
         title: "Bạn bè",
         subtitle: `${friends.length} người bạn kết nối`,
         keywords: "ban be friends loi moi invite qr",
-        shortcut: "Alt+5",
+        shortcut: `${TAB_MOD_PREFIX}5`,
         icon: <Users className="h-4 w-4" />,
         run: () => onSelectTab("friends"),
       },
@@ -142,7 +147,7 @@ export function CommandPalette({
         title: "Cài đặt",
         subtitle: "Giao diện, Widget 2.0, Smart Cache & Tài khoản",
         keywords: "cai dat settings cache widget theme",
-        shortcut: "Alt+6",
+        shortcut: `${TAB_MOD_PREFIX}6`,
         icon: <Settings className="h-4 w-4" />,
         run: () => onSelectTab("settings"),
       },
@@ -480,7 +485,7 @@ export function CommandPalette({
               {isNoel ? <NoelSnowflakeMark className="h-3 w-3 text-[#cfe4fc]/70" /> : null}
               <span>↑ / ↓ di chuyển · Enter chọn</span>
             </span>
-            <span className="font-mono-code">Ctrl + K</span>
+            <span className="font-mono-code">{CMD_KEY_LABEL}</span>
           </div>
         </div>
       </div>
@@ -497,8 +502,8 @@ const SHORTCUT_GROUPS: { title: string; rows: { keys: string; label: string }[] 
   {
     title: "Điều hướng toàn ứng dụng",
     rows: [
-      { keys: "Ctrl + K", label: "Mở bảng lệnh nhanh & tìm bạn bè" },
-      { keys: "Alt + 1 … 6", label: "Chuyển nhanh giữa 6 màn hình chính" },
+      { keys: CMD_KEY_LABEL, label: "Mở bảng lệnh nhanh & tìm bạn bè" },
+      { keys: `${TAB_MOD_PREFIX}1 … 6`, label: "Chuyển nhanh giữa 6 màn hình chính" },
       { keys: "?", label: "Hiện bảng phím tắt" },
       { keys: "Esc", label: "Đóng hộp thoại / Lightbox đang mở" },
     ],
@@ -516,7 +521,7 @@ const SHORTCUT_GROUPS: { title: string; rows: { keys: string; label: string }[] 
   {
     title: "Đăng Locket & Widget",
     rows: [
-      { keys: "Ctrl + Enter", label: "Đăng khoảnh khắc ngay từ Studio" },
+      { keys: SUBMIT_KEY_LABEL, label: "Đăng khoảnh khắc ngay từ Studio" },
       { keys: "R (trên Widget)", label: "Mở nhanh ô trả lời trên Desktop Widget" },
     ],
   },

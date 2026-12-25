@@ -200,6 +200,89 @@ fn is_xdg_autostart_active(content: &str) -> bool {
     has_exec && !hidden && gnome_enabled
 }
 
+#[allow(dead_code)]
+fn compute_widget_default_corner(
+    wa_x: i32,
+    wa_y: i32,
+    wa_w: i32,
+    wa_h: i32,
+    widget_w: i32,
+    margin: i32,
+) -> (i32, i32) {
+    let max_x = wa_x + wa_w.saturating_sub(widget_w + margin).max(0);
+    let max_y = wa_y + wa_h.saturating_sub(margin).max(0);
+    let x = max_x.max(wa_x);
+    let y = (wa_y + margin).min(max_y).max(wa_y);
+    (x, y)
+}
+
+#[allow(dead_code)]
+fn xml_escape(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+#[allow(dead_code)]
+fn is_running_from_dmg_volume(exec_path: &str) -> bool {
+    exec_path.starts_with("/Volumes/")
+}
+
+#[allow(dead_code)]
+fn render_macos_launch_agent_plist(exec_path: &str) -> String {
+    let escaped = xml_escape(exec_path);
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n\
+<dict>\n\
+  <key>Label</key>\n\
+  <string>com.keepframe.desktop</string>\n\
+  <key>ProgramArguments</key>\n\
+  <array>\n\
+    <string>{escaped}</string>\n\
+    <string>--background</string>\n\
+  </array>\n\
+  <key>RunAtLoad</key>\n\
+  <true/>\n\
+  <key>KeepAlive</key>\n\
+  <false/>\n\
+  <key>ProcessType</key>\n\
+  <string>Interactive</string>\n\
+</dict>\n\
+</plist>\n"
+    )
+}
+
+#[allow(dead_code)]
+fn is_macos_launch_agent_active(content: &str) -> bool {
+    let has_bg = content.contains("<string>--background</string>");
+    let has_run_at_load = content
+        .find("<key>RunAtLoad</key>")
+        .map(|idx| {
+            let tail = content[idx + "<key>RunAtLoad</key>".len()..].trim_start();
+            tail.starts_with("<true/>")
+        })
+        .unwrap_or(false);
+    let disabled = content
+        .find("<key>Disabled</key>")
+        .map(|idx| {
+            let tail = content[idx + "<key>Disabled</key>".len()..].trim_start();
+            tail.starts_with("<true/>")
+        })
+        .unwrap_or(false);
+    has_bg && has_run_at_load && !disabled
+}
+
 pub fn detect_platform_info() -> PlatformInfo {
     #[cfg(target_os = "windows")]
     {
@@ -235,7 +318,7 @@ pub fn detect_platform_info() -> PlatformInfo {
             os: "macos".to_string(),
             display_server: "cocoa".to_string(),
             desktop_environment: Some("macOS".to_string()),
-            supports_desktop_pin: false,
+            supports_desktop_pin: true,
             supports_widget_position: true,
             is_app_image: false,
         }
@@ -330,10 +413,23 @@ pub fn flush_widget_position(app: &AppHandle, win: &WebviewWindow) {
 
 fn place_widget_default_corner(win: &WebviewWindow) {
     if let Ok(Some(primary)) = win.primary_monitor() {
-        let ppos = primary.position();
-        let psize = primary.size();
-        let fallback_x = ppos.x + (psize.width as i32).saturating_sub(400);
-        let fallback_y = ppos.y + 44;
+        let scale = primary.scale_factor();
+        let wa = primary.work_area();
+        let margin = (20.0 * scale).round() as i32;
+        let widget_w = win
+            .outer_size()
+            .ok()
+            .map(|s| s.width as i32)
+            .filter(|&w| w > 0)
+            .unwrap_or_else(|| (356.0 * scale).round() as i32);
+        let (fallback_x, fallback_y) = compute_widget_default_corner(
+            wa.position.x,
+            wa.position.y,
+            wa.size.width as i32,
+            wa.size.height as i32,
+            widget_w,
+            margin,
+        );
         let _ = win.set_position(Position::Physical(PhysicalPosition {
             x: fallback_x,
             y: fallback_y,
@@ -563,8 +659,8 @@ mod win32_desktop {
     }
 }
 
-#[cfg(target_os = "linux")]
-mod linux_desktop {
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod unix_single_instance {
     use super::*;
     use std::io::{Read, Write};
     use std::os::unix::fs::PermissionsExt;
@@ -573,6 +669,20 @@ mod linux_desktop {
     static INSTANCE_LISTENER: Mutex<Option<UnixListener>> = Mutex::new(None);
 
     fn single_instance_socket_path() -> PathBuf {
+        #[cfg(target_os = "macos")]
+        let base_dir = std::env::var("HOME")
+            .ok()
+            .map(|h| h.trim().to_string())
+            .filter(|h| !h.is_empty())
+            .map(|h| {
+                PathBuf::from(h)
+                    .join("Library")
+                    .join("Application Support")
+                    .join("com.keepframe.desktop")
+            })
+            .unwrap_or_else(fallback_runtime_dir);
+
+        #[cfg(target_os = "linux")]
         let base_dir = if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
             let trimmed = runtime_dir.trim();
             if !trimmed.is_empty() {
@@ -583,6 +693,7 @@ mod linux_desktop {
         } else {
             fallback_runtime_dir()
         };
+
         let _ = std::fs::create_dir_all(&base_dir);
         let _ = std::fs::set_permissions(&base_dir, std::fs::Permissions::from_mode(0o700));
         base_dir.join("instance.sock")
@@ -614,8 +725,8 @@ mod linux_desktop {
         true
     }
 
-    /// Per-user Unix domain socket lock (in `$XDG_RUNTIME_DIR`, mode 0700/0600)
-    /// ensuring only one Keepframe process runs per Ubuntu desktop session.
+    /// Per-user Unix domain socket lock (mode 0700/0600) ensuring only one Keepframe
+    /// process runs per desktop session on Ubuntu/Linux and macOS.
     pub fn acquire_single_instance_or_focus(focus_existing: bool) -> bool {
         let sock_path = single_instance_socket_path();
 
@@ -623,7 +734,6 @@ mod linux_desktop {
             return false;
         }
 
-        // Previous socket file (if any) is stale; remove before rebinding.
         if sock_path.exists() {
             let _ = std::fs::remove_file(&sock_path);
         }
@@ -637,14 +747,10 @@ mod linux_desktop {
                 true
             }
             Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
-                // Race with another simultaneous launch: signal the winner and exit.
                 let _ = notify_running_instance(&sock_path, focus_existing);
                 false
             }
-            Err(_) => {
-                // Non-fatal fallback: do not block startup if runtime dir is read-only.
-                true
-            }
+            Err(_) => true,
         }
     }
 
@@ -674,6 +780,11 @@ mod linux_desktop {
             }
         });
     }
+}
+
+#[cfg(target_os = "linux")]
+mod linux_desktop {
+    use super::*;
 
     pub fn apply_widget_mode_internal(win: &WebviewWindow, mode: &str) {
         let _ = win.set_decorations(false);
@@ -758,16 +869,167 @@ mod linux_desktop {
     }
 }
 
+#[cfg(target_os = "macos")]
+mod macos_desktop {
+    use super::*;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use std::os::unix::fs::PermissionsExt;
+
+    #[link(name = "AppKit", kind = "framework")]
+    extern "C" {}
+
+    const NS_NORMAL_WINDOW_LEVEL: isize = 0;
+    const NS_FLOATING_WINDOW_LEVEL: isize = 3;
+    const NS_COLLECTION_CAN_JOIN_ALL_SPACES: usize = 1 << 0;
+    const NS_COLLECTION_STATIONARY: usize = 1 << 4;
+    const NS_COLLECTION_IGNORES_CYCLE: usize = 1 << 6;
+    const NS_COLLECTION_FULL_SCREEN_AUXILIARY: usize = 1 << 8;
+
+    pub fn apply_widget_mode_internal(win: &WebviewWindow, mode: &str) {
+        let is_floating = mode == "floating";
+        let win_clone = win.clone();
+        let _ = win.app_handle().run_on_main_thread(move || {
+            let _ = win_clone.set_decorations(false);
+            let _ = win_clone.set_always_on_top(is_floating);
+
+            let Ok(raw_ns_win) = win_clone.ns_window() else {
+                return;
+            };
+            let ns_win = raw_ns_win as *mut AnyObject;
+            if ns_win.is_null() {
+                return;
+            }
+
+            let level: isize = if is_floating {
+                NS_FLOATING_WINDOW_LEVEL
+            } else {
+                // kCGNormalWindowLevel - 1 keeps the widget behind normal app windows while
+                // preserving full mouse/hover/keyboard focus for quick replies & VIP search.
+                NS_NORMAL_WINDOW_LEVEL - 1
+            };
+
+            let behavior: usize = if is_floating {
+                NS_COLLECTION_CAN_JOIN_ALL_SPACES
+                    | NS_COLLECTION_FULL_SCREEN_AUXILIARY
+                    | NS_COLLECTION_IGNORES_CYCLE
+            } else {
+                // Stationary prevents Show Desktop (F11) & Sonoma wallpaper click from hiding the widget.
+                NS_COLLECTION_CAN_JOIN_ALL_SPACES
+                    | NS_COLLECTION_STATIONARY
+                    | NS_COLLECTION_IGNORES_CYCLE
+            };
+
+            unsafe {
+                let _: () = msg_send![ns_win, setOpaque: false];
+                let _: () = msg_send![ns_win, setHasShadow: false];
+                let _: () = msg_send![ns_win, setHidesOnDeactivate: false];
+                let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
+                if !clear.is_null() {
+                    let _: () = msg_send![ns_win, setBackgroundColor: clear];
+                }
+                let _: () = msg_send![ns_win, setLevel: level];
+                let _: () = msg_send![ns_win, setCollectionBehavior: behavior];
+            }
+        });
+    }
+
+    pub fn apply_widget_locked_internal(win: &WebviewWindow, locked: bool) {
+        let win_clone = win.clone();
+        let _ = win.app_handle().run_on_main_thread(move || {
+            let Ok(raw_ns_win) = win_clone.ns_window() else {
+                return;
+            };
+            let ns_win = raw_ns_win as *mut AnyObject;
+            if ns_win.is_null() {
+                return;
+            }
+            unsafe {
+                let _: () = msg_send![ns_win, setMovable: !locked];
+            }
+        });
+    }
+
+    fn launch_agent_path() -> Result<PathBuf, String> {
+        let home = std::env::var("HOME")
+            .map_err(|_| "Không tìm thấy biến môi trường HOME trên macOS.".to_string())?;
+        Ok(PathBuf::from(home)
+            .join("Library")
+            .join("LaunchAgents")
+            .join("com.keepframe.desktop.plist"))
+    }
+
+    fn launchctl_domain() -> String {
+        let uid = unsafe { libc::geteuid() };
+        format!("gui/{uid}")
+    }
+
+    pub fn get_autostart_enabled() -> Result<bool, String> {
+        let path = launch_agent_path()?;
+        if !path.exists() {
+            return Ok(false);
+        }
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            return Ok(false);
+        };
+        Ok(is_macos_launch_agent_active(&raw))
+    }
+
+    pub fn set_autostart_enabled(enabled: bool) -> Result<(), String> {
+        let path = launch_agent_path()?;
+        let domain = launchctl_domain();
+        let path_str = path.to_string_lossy().to_string();
+
+        if enabled {
+            let exe = std::env::current_exe()
+                .map_err(|e| format!("Không thể xác định đường dẫn ứng dụng: {e}"))?;
+            let exec_str = exe.to_string_lossy().to_string();
+            if is_running_from_dmg_volume(&exec_str) {
+                return Err(
+                    "Vui lòng kéo Keepframe.app vào thư mục Applications trước khi bật tự khởi động cùng macOS."
+                        .to_string(),
+                );
+            }
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("Không thể tạo ~/Library/LaunchAgents: {e}"))?;
+            }
+            let plist = render_macos_launch_agent_plist(&exec_str);
+            let tmp = path.with_extension("plist.tmp");
+            std::fs::write(&tmp, plist)
+                .map_err(|e| format!("Không thể ghi file LaunchAgent plist: {e}"))?;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644));
+            std::fs::rename(&tmp, &path)
+                .map_err(|e| format!("Không thể lưu file LaunchAgent plist: {e}"))?;
+            let _ = std::process::Command::new("launchctl")
+                .args(["bootout", &domain, &path_str])
+                .output();
+            let _ = std::process::Command::new("launchctl")
+                .args(["bootstrap", &domain, &path_str])
+                .output();
+        } else {
+            let _ = std::process::Command::new("launchctl")
+                .args(["bootout", &domain, &path_str])
+                .output();
+            if path.exists() {
+                std::fs::remove_file(&path)
+                    .map_err(|e| format!("Không thể xóa file LaunchAgent plist: {e}"))?;
+            }
+        }
+        Ok(())
+    }
+}
+
 pub fn ensure_single_instance(focus_existing: bool) -> bool {
     #[cfg(target_os = "windows")]
     {
         win32_desktop::acquire_single_instance_or_focus(focus_existing)
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        linux_desktop::acquire_single_instance_or_focus(focus_existing)
+        unix_single_instance::acquire_single_instance_or_focus(focus_existing)
     }
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
     {
         let _ = focus_existing;
         true
@@ -775,11 +1037,11 @@ pub fn ensure_single_instance(focus_existing: bool) -> bool {
 }
 
 pub fn start_single_instance_listener(app: AppHandle) {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        linux_desktop::start_single_instance_listener(app);
+        unix_single_instance::start_single_instance_listener(app);
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = app;
     }
@@ -790,9 +1052,20 @@ pub fn apply_widget_mode_for_window(win: &WebviewWindow, mode: &str) {
     win32_desktop::apply_widget_mode_internal(win, mode);
     #[cfg(target_os = "linux")]
     linux_desktop::apply_widget_mode_internal(win, mode);
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    macos_desktop::apply_widget_mode_internal(win, mode);
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
     {
         let _ = win.set_always_on_top(mode == "floating");
+    }
+}
+
+pub fn apply_widget_locked_for_window(win: &WebviewWindow, locked: bool) {
+    #[cfg(target_os = "macos")]
+    macos_desktop::apply_widget_locked_internal(win, locked);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (win, locked);
     }
 }
 
@@ -817,6 +1090,7 @@ pub fn init_widget_window(app: &AppHandle, state: &WidgetState) {
         restore_widget_position(app, &win);
         let mode = state.current_mode();
         apply_widget_mode_for_window(&win, &mode);
+        apply_widget_locked_for_window(&win, state.is_locked());
     }
 }
 
@@ -894,9 +1168,16 @@ pub fn set_widget_mode(
 }
 
 #[tauri::command]
-pub fn set_widget_locked(state: State<'_, WidgetState>, locked: bool) -> Result<(), String> {
+pub fn set_widget_locked(
+    app: AppHandle,
+    state: State<'_, WidgetState>,
+    locked: bool,
+) -> Result<(), String> {
     if let Ok(mut guard) = state.config.lock() {
         guard.locked = locked;
+    }
+    if let Some(win) = app.get_webview_window("widget") {
+        apply_widget_locked_for_window(&win, locked);
     }
     Ok(())
 }
@@ -981,7 +1262,11 @@ pub fn get_autostart_enabled() -> Result<bool, String> {
     {
         linux_desktop::get_autostart_enabled()
     }
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        macos_desktop::get_autostart_enabled()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
     {
         Ok(false)
     }
@@ -1016,7 +1301,11 @@ pub fn set_autostart_enabled(enabled: bool) -> Result<(), String> {
     {
         linux_desktop::set_autostart_enabled(enabled)
     }
-    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        macos_desktop::set_autostart_enabled(enabled)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
     {
         let _ = enabled;
         Ok(())
@@ -1082,5 +1371,28 @@ mod tests {
         assert_eq!(widget_dimensions_for_preset("md"), ("md", 356.0, 384.0));
         assert_eq!(widget_dimensions_for_preset("lg"), ("lg", 432.0, 464.0));
         assert_eq!(widget_dimensions_for_preset("unknown"), ("md", 356.0, 384.0));
+    }
+
+    #[test]
+    fn computes_retina_work_area_widget_corner_safely() {
+        // Simulated 2x Retina MacBook Pro work_area (menu bar 76px physical already excluded)
+        let (x, y) = compute_widget_default_corner(0, 76, 3024, 1800, 712, 40);
+        assert_eq!(x, 3024 - 712 - 40);
+        assert_eq!(y, 76 + 40);
+    }
+
+    #[test]
+    fn renders_and_validates_macos_launch_agent_plist() {
+        let plist = render_macos_launch_agent_plist(
+            "/Applications/Keepframe & Friends.app/Contents/MacOS/Keepframe",
+        );
+        assert!(plist.contains("com.keepframe.desktop"));
+        assert!(plist.contains("Keepframe &amp; Friends.app"));
+        assert!(plist.contains("<string>--background</string>"));
+        assert!(is_macos_launch_agent_active(&plist));
+        let disabled = plist.replace("</dict>", "  <key>Disabled</key>\n  <true/>\n</dict>");
+        assert!(!is_macos_launch_agent_active(&disabled));
+        assert!(is_running_from_dmg_volume("/Volumes/Keepframe/Keepframe.app/Contents/MacOS/Keepframe"));
+        assert!(!is_running_from_dmg_volume("/Applications/Keepframe.app/Contents/MacOS/Keepframe"));
     }
 }

@@ -239,8 +239,9 @@ export function SettingsView() {
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   const isLinux = platform.os === "linux";
+  const isMac = platform.os === "macos";
   const isLinuxWayland = isLinux && platform.displayServer === "wayland";
-  const osLabel = isLinux ? "Ubuntu / Linux" : platform.os === "macos" ? "macOS" : "Windows";
+  const osLabel = isLinux ? "Ubuntu / Linux" : isMac ? "macOS" : "Windows";
   const safeAvatar = sanitizeTrustedMediaUrl(profile?.profilePictureUrl);
   const activeMeta = SETTINGS_NAV.find((n) => n.id === section) ?? SETTINGS_NAV[0];
 
@@ -883,7 +884,9 @@ export function SettingsView() {
                       ? isLinuxWayland
                         ? "Gửi gợi ý hạ xuống lớp nền (phụ thuộc compositor Wayland; đầy đủ trên X11/XWayland)."
                         : "Ghim dưới các cửa sổ ứng dụng trên mọi workspace (X11/EWMH)."
-                      : "Cố định trên hình nền, không che cửa sổ làm việc và không ẩn khi nhấn Win + D."}
+                      : isMac
+                        ? "Cố định trên màn hình nền dưới các cửa sổ ứng dụng, bám theo mọi Space và giữ nguyên khi nhấn Show Desktop (F11)."
+                        : "Cố định trên hình nền, không che cửa sổ làm việc và không ẩn khi nhấn Win + D."}
                   </div>
                 </button>
 
@@ -1223,7 +1226,9 @@ export function SettingsView() {
                     <div className="mt-0.5 text-[13px] leading-relaxed text-[var(--text-secondary)]">
                       {isLinux
                         ? "Tự tạo ~/.config/autostart/keepframe.desktop cho bản .deb và AppImage."
-                        : "Bật máy lên là Widget tự xuất hiện trên Desktop & đồng bộ ngầm."}
+                        : isMac
+                          ? "Tự tạo LaunchAgent tại ~/Library/LaunchAgents/com.keepframe.desktop.plist."
+                          : "Bật máy lên là Widget tự xuất hiện trên Desktop & đồng bộ ngầm."}
                     </div>
                   </div>
                 </div>
@@ -1326,7 +1331,7 @@ export function SettingsView() {
                       Cập nhật Keepframe tự động
                     </span>
                     <span className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-0.5 font-mono-code text-xs text-[var(--text-secondary)]">
-                      v{updateInfo?.currentVersion ?? "2.0.1"}
+                      v{updateInfo?.currentVersion ?? "2.1.0"}
                     </span>
                     {updateInfo?.hasUpdate ? (
                       <span className="rounded-full border border-[var(--border-amber)] bg-[var(--accent-amber-soft)] px-2.5 py-0.5 text-xs font-bold text-[var(--accent-amber)]">

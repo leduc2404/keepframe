@@ -83,3 +83,32 @@ jobs:
 
       - name: Run Rust unit tests & Linux compiler check
         run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+
+  verify-macos:
+    name: Verify macOS (TypeScript, Tests, Build, Rust/AppKit)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run full JS/TS verification suite
+        run: bun run verify
+
+      - name: Run Rust unit tests & macOS compiler check
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
