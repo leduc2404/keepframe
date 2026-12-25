@@ -42,6 +42,12 @@ html.is-widget-route #root {
   overflow: hidden;
 }
 
+html.is-widget-route img,
+html.is-widget-route video {
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
 h1,
 h2,
 h3,

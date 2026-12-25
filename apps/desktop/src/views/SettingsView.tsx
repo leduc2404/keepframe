@@ -1,10 +1,15 @@
 import {
+  ArrowDownLeft,
+  ArrowDownRight,
+  ArrowUpLeft,
+  ArrowUpRight,
   Bell,
   Camera,
   Check,
   CheckCircle2,
   Columns2,
   Copy,
+  Crosshair,
   Download,
   EyeOff,
   FileArchive,
@@ -16,6 +21,7 @@ import {
   Lock,
   LogOut,
   Monitor,
+  Move,
   Palette,
   PictureInPicture2,
   Power,
@@ -52,17 +58,22 @@ import { convertImageBlobToSquareWebp, sanitizeTrustedMediaUrl } from "../lib/me
 import {
   type MediaCacheStats,
   type PlatformInfo,
+  type WidgetCornerPreset,
   type WidgetSizePreset,
   getAutostartEnabled,
   getMediaCacheStats,
   getPlatformInfo,
+  getWidgetEditMode,
   isTauriRuntime,
   pickAndExtractFirebaseKeyFromApk,
   setAutostartEnabled,
   setMediaCacheLimitMb,
+  setWidgetCorner,
+  setWidgetEditMode,
   setWidgetLocked,
   setWidgetMode,
   setWidgetSize,
+  subscribeAppEvent,
   toggleDesktopWidget,
 } from "../lib/runtime.ts";
 import { useAppUpdater } from "../lib/updater-context.tsx";
@@ -233,9 +244,11 @@ export function SettingsView() {
     displayServer: "win32",
     desktopEnvironment: "Windows",
     supportsDesktopPin: true,
+    supportsWallpaperLayer: false,
     supportsWidgetPosition: true,
     isAppImage: false,
   });
+  const [widgetEditMode, setWidgetEditModeState] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   const isLinux = platform.os === "linux";
@@ -267,6 +280,21 @@ export function SettingsView() {
     void getPlatformInfo()
       .then(setPlatform)
       .catch(() => undefined);
+    void getWidgetEditMode()
+      .then(setWidgetEditModeState)
+      .catch(() => undefined);
+    let disposed = false;
+    let unsub: (() => void) | undefined;
+    void subscribeAppEvent<boolean>("locket:widget-edit-mode-changed", (next) => {
+      if (typeof next === "boolean") setWidgetEditModeState(next);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unsub = fn;
+    });
+    return () => {
+      disposed = true;
+      unsub?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -320,6 +348,21 @@ export function SettingsView() {
   async function handleWidgetModeChange(mode: WidgetPinMode) {
     updateSettings({ widgetMode: mode });
     await setWidgetMode(mode);
+  }
+
+  async function handleToggleWidgetEditMode() {
+    const next = !widgetEditMode;
+    setWidgetEditModeState(next);
+    await setWidgetEditMode(next);
+    toast.info(
+      next
+        ? "Đã bật chế độ Chỉnh vị trí — kéo bất kỳ đâu trên ảnh Widget rồi nhấn Xong."
+        : "Đã lưu vị trí và ghim lại Widget!",
+    );
+  }
+
+  async function handleWidgetCorner(corner: WidgetCornerPreset) {
+    await setWidgetCorner(corner);
   }
 
   async function handleWidgetSizeChange(preset: WidgetSizePreset) {
@@ -833,14 +876,28 @@ export function SettingsView() {
                   Cửa sổ mini bo tròn hiển thị Locket mới nhất ngay trên desktop.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => void toggleDesktopWidget()}
-                className="inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--accent-amber)] px-4 text-sm font-bold text-[var(--accent-ink)] transition hover:bg-[var(--accent-amber-hover)]"
-              >
-                <PictureInPicture2 className="h-4 w-4" />
-                <span>Bật / Tắt Widget</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleToggleWidgetEditMode()}
+                  className={`inline-flex h-10 items-center gap-2 rounded-xl border px-3.5 text-sm font-semibold transition ${
+                    widgetEditMode
+                      ? "border-[var(--border-amber)] bg-[var(--accent-amber-soft)] text-[var(--accent-amber)]"
+                      : "border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--border-amber)]"
+                  }`}
+                >
+                  <Move className="h-4 w-4" />
+                  <span>{widgetEditMode ? "Xong vị trí" : "Chỉnh vị trí"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void toggleDesktopWidget()}
+                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--accent-amber)] px-4 text-sm font-bold text-[var(--accent-ink)] transition hover:bg-[var(--accent-amber-hover)]"
+                >
+                  <PictureInPicture2 className="h-4 w-4" />
+                  <span>Bật / Tắt Widget</span>
+                </button>
+              </div>
             </div>
 
             {/* Pin Mode */}
@@ -866,7 +923,31 @@ export function SettingsView() {
                 ) : null}
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div
+                className={`grid grid-cols-1 gap-3 ${
+                  platform.supportsWallpaperLayer ? "sm:grid-cols-3" : "sm:grid-cols-2"
+                }`}
+              >
+                {platform.supportsWallpaperLayer ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleWidgetModeChange("wallpaper")}
+                    className={`rounded-2xl border p-4 text-left transition ${
+                      settings.widgetMode === "wallpaper"
+                        ? "border-[var(--border-amber)] bg-[var(--accent-amber-soft)] text-[var(--text-primary)]"
+                        : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    <div className="text-sm font-bold text-[var(--text-primary)]">
+                      Dưới icon Desktop (Sâu nhất)
+                    </div>
+                    <div className="mt-1 text-[13px] leading-relaxed text-[var(--text-secondary)]">
+                      Nằm dưới thư mục &amp; icon Finder, xuyên chuột hoàn toàn. Nhấn{" "}
+                      <strong>Chỉnh vị trí</strong> (hoặc Menu Bar) để kéo thả &amp; tương tác.
+                    </div>
+                  </button>
+                ) : null}
+
                 <button
                   type="button"
                   onClick={() => void handleWidgetModeChange("desktop")}
@@ -877,7 +958,7 @@ export function SettingsView() {
                   }`}
                 >
                   <div className="text-sm font-bold text-[var(--text-primary)]">
-                    Ghim trên Desktop
+                    {isMac ? "Trên icon / Dưới cửa sổ" : "Ghim trên Desktop"}
                   </div>
                   <div className="mt-1 text-[13px] leading-relaxed text-[var(--text-secondary)]">
                     {isLinux
@@ -885,7 +966,7 @@ export function SettingsView() {
                         ? "Gửi gợi ý hạ xuống lớp nền (phụ thuộc compositor Wayland; đầy đủ trên X11/XWayland)."
                         : "Ghim dưới các cửa sổ ứng dụng trên mọi workspace (X11/EWMH)."
                       : isMac
-                        ? "Cố định trên màn hình nền dưới các cửa sổ ứng dụng, bám theo mọi Space và giữ nguyên khi nhấn Show Desktop (F11)."
+                        ? "Dưới các cửa sổ app, giữ nguyên khi nhấn Show Desktop (F11) và tương tác trực tiếp (video hover, react, reply, kéo ảnh)."
                         : "Cố định trên hình nền, không che cửa sổ làm việc và không ẩn khi nhấn Win + D."}
                   </div>
                 </button>
@@ -907,6 +988,35 @@ export function SettingsView() {
                   </div>
                 </button>
               </div>
+
+              {platform.supportsWidgetPosition ? (
+                <div className="space-y-2 pt-2">
+                  <div className="text-[13px] font-semibold text-[var(--text-secondary)]">
+                    Vị trí nhanh trên màn hình (kéo bất kỳ đâu trên ảnh để tùy chỉnh)
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    {(
+                      [
+                        { id: "top-left", label: "Trên trái", Icon: ArrowUpLeft },
+                        { id: "top-right", label: "Trên phải", Icon: ArrowUpRight },
+                        { id: "center", label: "Giữa", Icon: Crosshair },
+                        { id: "bottom-left", label: "Dưới trái", Icon: ArrowDownLeft },
+                        { id: "bottom-right", label: "Dưới phải", Icon: ArrowDownRight },
+                      ] as const
+                    ).map(({ id, label, Icon }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => void handleWidgetCorner(id)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-[13px] font-semibold text-[var(--text-secondary)] transition hover:border-[var(--border-amber)] hover:bg-[var(--accent-amber-soft)] hover:text-[var(--accent-amber)]"
+                      >
+                        <Icon className="h-4 w-4" />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
 
               {isLinuxWayland ? (
                 <div className="flex items-start gap-2.5 rounded-xl border border-[var(--border-amber)]/60 bg-[var(--accent-amber-soft)]/70 px-4 py-3 text-[13px] text-[var(--text-secondary)]">

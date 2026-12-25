@@ -10,6 +10,7 @@ import {
 } from "@keepframe/core";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   isPermissionGranted,
   requestPermission,
@@ -276,9 +277,18 @@ export interface PlatformInfo {
   displayServer: string;
   desktopEnvironment?: string | null;
   supportsDesktopPin: boolean;
+  supportsWallpaperLayer: boolean;
   supportsWidgetPosition: boolean;
   isAppImage: boolean;
 }
+
+export type WidgetLayerMode = "wallpaper" | "desktop" | "floating";
+export type WidgetCornerPreset =
+  | "top-left"
+  | "top-right"
+  | "bottom-left"
+  | "bottom-right"
+  | "center";
 
 let cachedPlatformInfoPromise: Promise<PlatformInfo> | null = null;
 
@@ -290,6 +300,7 @@ function inferBrowserPlatformInfo(): PlatformInfo {
       displayServer: "wayland",
       desktopEnvironment: null,
       supportsDesktopPin: false,
+      supportsWallpaperLayer: false,
       supportsWidgetPosition: false,
       isAppImage: false,
     };
@@ -299,7 +310,8 @@ function inferBrowserPlatformInfo(): PlatformInfo {
       os: "macos",
       displayServer: "cocoa",
       desktopEnvironment: "macOS",
-      supportsDesktopPin: false,
+      supportsDesktopPin: true,
+      supportsWallpaperLayer: true,
       supportsWidgetPosition: true,
       isAppImage: false,
     };
@@ -309,6 +321,7 @@ function inferBrowserPlatformInfo(): PlatformInfo {
     displayServer: "win32",
     desktopEnvironment: "Windows",
     supportsDesktopPin: true,
+    supportsWallpaperLayer: false,
     supportsWidgetPosition: true,
     isAppImage: false,
   };
@@ -352,9 +365,31 @@ export async function setWidgetAlwaysOnTop(alwaysOnTop: boolean): Promise<void> 
   await invoke("set_widget_always_on_top", { alwaysOnTop });
 }
 
-export async function setWidgetMode(mode: "desktop" | "floating"): Promise<void> {
+export async function setWidgetMode(mode: WidgetLayerMode): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("set_widget_mode", { mode });
+}
+
+export async function getWidgetEditMode(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>("get_widget_edit_mode");
+}
+
+export async function setWidgetEditMode(enabled: boolean): Promise<boolean> {
+  if (!isTauriRuntime()) return enabled;
+  return invoke<boolean>("set_widget_edit_mode", { enabled });
+}
+
+export async function setWidgetCorner(corner: WidgetCornerPreset): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("set_widget_corner", { corner });
+}
+
+export function startWidgetDragging(): void {
+  if (!isTauriRuntime()) return;
+  void getCurrentWindow()
+    .startDragging()
+    .catch(() => undefined);
 }
 
 export async function setWidgetLocked(locked: boolean): Promise<void> {

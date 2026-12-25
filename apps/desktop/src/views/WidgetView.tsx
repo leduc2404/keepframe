@@ -1,13 +1,20 @@
 import { DEFAULT_QUICK_REACTIONS, parseReviewOverlay, sanitizeCaptionText } from "@keepframe/core";
 import {
+  ArrowDownLeft,
+  ArrowDownRight,
+  ArrowUpLeft,
+  ArrowUpRight,
   Camera,
   Check,
   ChevronLeft,
   ChevronRight,
+  Crosshair,
   ExternalLink,
+  Layers,
   Lock,
   MessageCircle,
   Monitor,
+  Move,
   Pin,
   Play,
   RefreshCw,
@@ -18,7 +25,15 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { type FormEvent, type WheelEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type MouseEvent as ReactMouseEvent,
+  type WheelEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { KeepframeLogo } from "../components/KeepframeLogo.tsx";
 import {
   NoelCardSnowDrift,
@@ -33,19 +48,26 @@ import { SmartAvatar, SmartMediaImage } from "../components/SmartMediaImage.tsx"
 import {
   type WidgetFrameTheme,
   type WidgetIdleOpacity,
+  type WidgetPinMode,
   useLocket,
 } from "../lib/client-context.tsx";
 import { prefetchAdjacentMoments, warmAvatarCache } from "../lib/media-cache.ts";
 import { formatRelativeTimeVi, sanitizeTrustedMediaUrl } from "../lib/media-utils.ts";
 import {
   type PlatformInfo,
+  type WidgetCornerPreset,
   type WidgetSizePreset,
   broadcastAppEvent,
   getPlatformInfo,
+  getWidgetEditMode,
+  setWidgetCorner,
+  setWidgetEditMode,
   setWidgetLocked,
   setWidgetMode,
   setWidgetSize,
   showMainAppWindow,
+  startWidgetDragging,
+  subscribeAppEvent,
   toggleDesktopWidget,
 } from "../lib/runtime.ts";
 import {
@@ -88,6 +110,7 @@ export function WidgetView() {
   const [reactFeedback, setReactFeedback] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [platform, setPlatform] = useState<PlatformInfo | null>(null);
+  const [editMode, setEditMode] = useState(false);
 
   const reactTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -96,6 +119,7 @@ export function WidgetView() {
   const wheelCooldownRef = useRef(0);
   const prevScopeRef = useRef<string | null>(null);
   const fetchedPinnedScopeRef = useRef<string | null>(null);
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const pinnedFriendUid = uid ? (settings.widgetPinnedFriendByAccount[uid] ?? null) : null;
   const pinnedFriend = useMemo(
@@ -129,6 +153,21 @@ export function WidgetView() {
     void getPlatformInfo()
       .then(setPlatform)
       .catch(() => undefined);
+    void getWidgetEditMode()
+      .then(setEditMode)
+      .catch(() => undefined);
+    let disposed = false;
+    let unsub: (() => void) | undefined;
+    void subscribeAppEvent<boolean>("locket:widget-edit-mode-changed", (next) => {
+      if (typeof next === "boolean") setEditMode(next);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unsub = fn;
+    });
+    return () => {
+      disposed = true;
+      unsub?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -340,6 +379,7 @@ export function WidgetView() {
       if (e.key === "Escape") {
         if (replyOpen) setReplyOpen(false);
         else if (controlsOpen) setControlsOpen(false);
+        else if (editMode) void setWidgetEditMode(false);
         return;
       }
       const target = e.target as HTMLElement | null;
@@ -356,7 +396,7 @@ export function WidgetView() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [replyOpen, controlsOpen, visibleMoments.length, active, isOwnMoment]);
+  }, [replyOpen, controlsOpen, editMode, visibleMoments.length, active, isOwnMoment]);
 
   function showWidgetToast(msg: string) {
     setToastMsg(msg);
@@ -403,10 +443,24 @@ export function WidgetView() {
     }
   }
 
-  async function handleToggleMode() {
-    const nextMode = settings.widgetMode === "desktop" ? "floating" : "desktop";
+  async function handleSetMode(nextMode: WidgetPinMode) {
     updateSettings({ widgetMode: nextMode });
     await setWidgetMode(nextMode);
+  }
+
+  async function handleToggleMode() {
+    const nextMode: WidgetPinMode = settings.widgetMode === "desktop" ? "floating" : "desktop";
+    await handleSetMode(nextMode);
+  }
+
+  async function handleSetCorner(corner: WidgetCornerPreset) {
+    await setWidgetCorner(corner);
+  }
+
+  async function handleToggleEditMode(next: boolean) {
+    setControlsOpen(false);
+    setEditMode(next);
+    await setWidgetEditMode(next);
   }
 
   async function handleToggleLock() {
@@ -446,8 +500,55 @@ export function WidgetView() {
     }
   }
 
-  const dragProps = settings.widgetLocked ? {} : { "data-tauri-drag-region": true };
-  const isInteracting = hovered || replyOpen || controlsOpen;
+  const canDragWidget = editMode || !settings.widgetLocked;
+  const supportsWallpaperLayer = Boolean(platform?.supportsWallpaperLayer);
+
+  useEffect(() => {
+    if (!canDragWidget) {
+      dragStartRef.current = null;
+      return;
+    }
+    const onMouseMove = (e: MouseEvent) => {
+      const start = dragStartRef.current;
+      if (!start) return;
+      if ((e.buttons & 1) === 0) {
+        dragStartRef.current = null;
+        return;
+      }
+      const dx = e.clientX - start.x;
+      const dy = e.clientY - start.y;
+      if (dx * dx + dy * dy >= 16) {
+        dragStartRef.current = null;
+        startWidgetDragging();
+      }
+    };
+    const clearDrag = () => {
+      dragStartRef.current = null;
+    };
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", clearDrag);
+    window.addEventListener("blur", clearDrag);
+    return () => {
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", clearDrag);
+      window.removeEventListener("blur", clearDrag);
+    };
+  }, [canDragWidget]);
+
+  function handleWidgetMouseDown(e: ReactMouseEvent<HTMLDivElement>) {
+    if (!canDragWidget || e.button !== 0 || e.detail >= 2 || controlsOpen || replyOpen) {
+      dragStartRef.current = null;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, input, textarea, select, a, dialog, [data-no-drag='true']")) {
+      dragStartRef.current = null;
+      return;
+    }
+    dragStartRef.current = { x: e.clientX, y: e.clientY };
+  }
+
+  const isInteracting = hovered || replyOpen || controlsOpen || editMode;
   const idleOpacityClass = isInteracting
     ? "opacity-100"
     : settings.widgetIdleOpacity === 70
@@ -497,11 +598,15 @@ export function WidgetView() {
         ) : null}
 
         <div
+          onMouseDown={handleWidgetMouseDown}
+          onDragStart={(e) => e.preventDefault()}
           className={`group relative flex h-full w-full flex-col overflow-hidden ${sizeTokens.outerRadiusClass} border ${
-            isNoel
-              ? "border-[rgba(224,240,255,0.3)] bg-[#0c1412] shadow-[inset_0_1px_0_rgba(246,251,255,0.36),0_0_22px_rgba(184,218,250,0.12)]"
-              : "border-white/20 bg-[#0c0c10] shadow-[inset_0_1px_0_rgba(255,255,255,0.24)]"
-          }`}
+            editMode
+              ? "border-[var(--accent-amber)] bg-[#0c0c10] ring-2 ring-[var(--accent-amber)]/75 shadow-[0_0_24px_rgba(255,184,0,0.28)]"
+              : isNoel
+                ? "border-[rgba(224,240,255,0.3)] bg-[#0c1412] shadow-[inset_0_1px_0_rgba(246,251,255,0.36),0_0_22px_rgba(184,218,250,0.12)]"
+                : "border-white/20 bg-[#0c0c10] shadow-[inset_0_1px_0_rgba(255,255,255,0.24)]"
+          } ${canDragWidget && !controlsOpen && !replyOpen ? "cursor-grab active:cursor-grabbing" : ""}`}
         >
           {/* Ambient Glow Theme Backdrop */}
           {isAmbient && ambientBackdrop ? (
@@ -717,10 +822,7 @@ export function WidgetView() {
               ) : null}
 
               {/* Top Floating Bar: Author Pill (Obsidian/Ambient) + Compact Zen Controls */}
-              <div
-                {...dragProps}
-                className="absolute inset-x-2.5 top-3 z-20 flex items-center justify-between gap-1.5"
-              >
+              <div className="absolute inset-x-2.5 top-3 z-20 flex items-center justify-between gap-1.5">
                 {!isPolaroid ? (
                   <button
                     type="button"
@@ -784,10 +886,7 @@ export function WidgetView() {
                     </div>
                   </button>
                 ) : (
-                  <div
-                    {...dragProps}
-                    className="flex items-center gap-1 rounded-full border border-white/15 bg-black/74 px-2 py-0.5 text-[10px] font-medium text-white/85 tabular-nums"
-                  >
+                  <div className="flex items-center gap-1 rounded-full border border-white/15 bg-black/74 px-2 py-0.5 text-[10px] font-medium text-white/85 tabular-nums">
                     {pinnedFriendUid ? (
                       <Pin className="h-2.5 w-2.5 text-[var(--accent-amber)]" />
                     ) : null}
@@ -974,6 +1073,24 @@ export function WidgetView() {
                 </div>
               ) : null}
 
+              {/* Reposition / Edit Mode Floating Pill */}
+              {editMode && !controlsOpen ? (
+                <div className="locket-modal-in absolute inset-x-3 top-14 z-30 flex justify-center">
+                  <div className="flex items-center gap-2 rounded-full border border-[var(--border-amber)] bg-black/88 py-1 pl-3 pr-1.5 text-[11px] font-semibold text-white shadow-xl backdrop-blur-md">
+                    <Move className="h-3 w-3 shrink-0 text-[var(--accent-amber)]" />
+                    <span className="truncate">Kéo ảnh để di chuyển</span>
+                    <button
+                      type="button"
+                      data-no-drag="true"
+                      onClick={() => void handleToggleEditMode(false)}
+                      className="rounded-full bg-[var(--accent-amber)] px-2.5 py-0.5 text-[10px] font-bold text-[var(--accent-ink)] transition hover:bg-[var(--accent-amber-hover)]"
+                    >
+                      Xong
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
               {/* Compact Confirmation Toast */}
               {toastMsg ? (
                 <div className="locket-modal-in pointer-events-none absolute inset-x-4 top-14 z-30 flex justify-center">
@@ -986,10 +1103,7 @@ export function WidgetView() {
 
             {/* Polaroid Film Dedicated Clean Footer (Zero overlap over photo!) */}
             {isPolaroid && authStatus === "authenticated" ? (
-              <div
-                {...dragProps}
-                className="relative z-10 mt-2 flex shrink-0 items-center justify-between gap-2 px-1"
-              >
+              <div className="relative z-10 mt-2 flex shrink-0 items-center justify-between gap-2 px-1">
                 <button
                   type="button"
                   onClick={() => setControlsOpen(true)}
@@ -1236,6 +1350,69 @@ export function WidgetView() {
                   </div>
                 </div>
 
+                {/* Pin Layer Mode */}
+                {supportsWallpaperLayer ? (
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      <Layers className="h-2.5 w-2.5" />
+                      <span>Tầng ghim macOS</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: "wallpaper", label: "Dưới icon" },
+                          { id: "desktop", label: "Dưới app" },
+                          { id: "floating", label: "Nổi" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => void handleSetMode(opt.id)}
+                          className={`rounded-lg border py-1 text-center text-[10px] font-semibold transition ${
+                            settings.widgetMode === opt.id
+                              ? "border-[var(--border-amber)] bg-[var(--accent-amber-soft)] text-[var(--accent-amber)]"
+                              : "border-white/10 bg-white/5 text-white/75 hover:border-white/25"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Quick Corner Anchor Picker */}
+                {platform?.supportsWidgetPosition !== false ? (
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Vị trí nhanh
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {(
+                        [
+                          { id: "top-left", label: "Góc trên trái", Icon: ArrowUpLeft },
+                          { id: "top-right", label: "Góc trên phải", Icon: ArrowUpRight },
+                          { id: "center", label: "Giữa màn hình", Icon: Crosshair },
+                          { id: "bottom-left", label: "Góc dưới trái", Icon: ArrowDownLeft },
+                          { id: "bottom-right", label: "Góc dưới phải", Icon: ArrowDownRight },
+                        ] as const
+                      ).map(({ id, label, Icon }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          aria-label={label}
+                          title={label}
+                          onClick={() => void handleSetCorner(id)}
+                          className="flex items-center justify-center rounded-lg border border-white/10 bg-white/5 py-1.5 text-white/80 transition hover:border-[var(--border-amber)] hover:bg-[var(--accent-amber-soft)] hover:text-[var(--accent-amber)]"
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
                 {/* Zen Toggle & Window Actions */}
                 <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5">
                   <span className="font-medium text-white/90">Chế độ Zen (tự ẩn nút)</span>
@@ -1249,28 +1426,43 @@ export function WidgetView() {
                 </div>
 
                 <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-                  <button
-                    type="button"
-                    onClick={() => void handleToggleMode()}
-                    title={
-                      platform?.os === "linux" && platform.displayServer === "wayland"
-                        ? "Hạn chế trên GNOME Wayland"
-                        : undefined
-                    }
-                    className="inline-flex items-center justify-center gap-1 rounded-xl border border-white/12 bg-white/6 px-2 py-1.5 font-semibold text-white/90 transition hover:border-[var(--border-amber)]"
-                  >
-                    {settings.widgetMode === "floating" ? (
-                      <>
-                        <Pin className="h-3 w-3 text-[var(--accent-amber)]" />
-                        <span>Đang nổi</span>
-                      </>
-                    ) : (
-                      <>
-                        <Monitor className="h-3 w-3 text-[var(--accent-amber)]" />
-                        <span>Ghim nền</span>
-                      </>
-                    )}
-                  </button>
+                  {supportsWallpaperLayer ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleEditMode(!editMode)}
+                      className={`inline-flex items-center justify-center gap-1 rounded-xl border px-2 py-1.5 font-semibold transition ${
+                        editMode
+                          ? "border-[var(--border-amber)] bg-[var(--accent-amber)] text-[var(--accent-ink)]"
+                          : "border-white/12 bg-white/6 text-white/90 hover:border-[var(--border-amber)]"
+                      }`}
+                    >
+                      <Move className="h-3 w-3" />
+                      <span>{editMode ? "Xong vị trí" : "Chỉnh vị trí"}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleMode()}
+                      title={
+                        platform?.os === "linux" && platform.displayServer === "wayland"
+                          ? "Hạn chế trên GNOME Wayland"
+                          : undefined
+                      }
+                      className="inline-flex items-center justify-center gap-1 rounded-xl border border-white/12 bg-white/6 px-2 py-1.5 font-semibold text-white/90 transition hover:border-[var(--border-amber)]"
+                    >
+                      {settings.widgetMode === "floating" ? (
+                        <>
+                          <Pin className="h-3 w-3 text-[var(--accent-amber)]" />
+                          <span>Đang nổi</span>
+                        </>
+                      ) : (
+                        <>
+                          <Monitor className="h-3 w-3 text-[var(--accent-amber)]" />
+                          <span>Ghim nền</span>
+                        </>
+                      )}
+                    </button>
+                  )}
 
                   <button
                     type="button"

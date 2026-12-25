@@ -23,6 +23,24 @@ pub fn widget_dimensions_for_preset(preset: &str) -> (&'static str, f64, f64) {
     }
 }
 
+pub fn normalize_widget_mode(raw: &str) -> &'static str {
+    match raw {
+        "floating" => "floating",
+        "wallpaper" => "wallpaper",
+        _ => "desktop",
+    }
+}
+
+pub fn normalize_widget_corner(raw: &str) -> &'static str {
+    match raw {
+        "top-left" => "top-left",
+        "bottom-left" => "bottom-left",
+        "bottom-right" => "bottom-right",
+        "center" => "center",
+        _ => "top-right",
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlatformInfo {
@@ -30,6 +48,7 @@ pub struct PlatformInfo {
     pub display_server: String,
     pub desktop_environment: Option<String>,
     pub supports_desktop_pin: bool,
+    pub supports_wallpaper_layer: bool,
     pub supports_widget_position: bool,
     pub is_app_image: bool,
 }
@@ -37,6 +56,7 @@ pub struct PlatformInfo {
 pub struct WidgetRuntimeConfig {
     pub mode: String,
     pub locked: bool,
+    pub edit_mode: bool,
     pub size_preset: String,
 }
 
@@ -45,6 +65,7 @@ impl Default for WidgetRuntimeConfig {
         Self {
             mode: "desktop".to_string(),
             locked: false,
+            edit_mode: false,
             size_preset: "md".to_string(),
         }
     }
@@ -67,6 +88,10 @@ impl WidgetState {
         self.config.lock().map(|g| g.locked).unwrap_or(false)
     }
 
+    pub fn is_edit_mode(&self) -> bool {
+        self.config.lock().map(|g| g.edit_mode).unwrap_or(false)
+    }
+
     pub fn current_mode(&self) -> String {
         self.config
             .lock()
@@ -82,6 +107,30 @@ impl WidgetState {
             .unwrap_or_else(|_| "md".to_string())
     }
 
+    pub fn set_mode(&self, mode: &str) -> String {
+        let normalized = effective_widget_mode_for_platform(mode).to_string();
+        if let Ok(mut guard) = self.config.lock() {
+            guard.mode = normalized.clone();
+        }
+        normalized
+    }
+
+    pub fn set_edit_mode(&self, enabled: bool) -> bool {
+        if let Ok(mut guard) = self.config.lock() {
+            guard.edit_mode = enabled;
+            return guard.edit_mode;
+        }
+        false
+    }
+
+    pub fn toggle_edit_mode(&self) -> bool {
+        if let Ok(mut guard) = self.config.lock() {
+            guard.edit_mode = !guard.edit_mode;
+            return guard.edit_mode;
+        }
+        false
+    }
+
     pub fn toggle_locked(&self) -> bool {
         if let Ok(mut guard) = self.config.lock() {
             guard.locked = !guard.locked;
@@ -89,6 +138,17 @@ impl WidgetState {
         }
         false
     }
+}
+
+fn effective_widget_mode_for_platform(raw: &str) -> &'static str {
+    let norm = normalize_widget_mode(raw);
+    #[cfg(not(target_os = "macos"))]
+    {
+        if norm == "wallpaper" {
+            return "desktop";
+        }
+    }
+    norm
 }
 
 static LAST_POS_WRITE: Mutex<Option<(i32, i32, Instant)>> = Mutex::new(None);
@@ -139,6 +199,7 @@ fn classify_linux_platform_info(
         display_server,
         desktop_environment: desktop,
         supports_desktop_pin,
+        supports_wallpaper_layer: false,
         supports_widget_position,
         is_app_image,
     }
@@ -200,6 +261,54 @@ fn is_xdg_autostart_active(content: &str) -> bool {
     has_exec && !hidden && gnome_enabled
 }
 
+fn clamp_widget_to_work_area(
+    x: i32,
+    y: i32,
+    wa_x: i32,
+    wa_y: i32,
+    wa_w: i32,
+    wa_h: i32,
+    widget_w: i32,
+    widget_h: i32,
+) -> (i32, i32) {
+    let max_x = wa_x + wa_w.saturating_sub(widget_w).max(0);
+    let max_y = wa_y + wa_h.saturating_sub(widget_h).max(0);
+    (x.clamp(wa_x, max_x), y.clamp(wa_y, max_y))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_widget_corner_position(
+    corner: &str,
+    wa_x: i32,
+    wa_y: i32,
+    wa_w: i32,
+    wa_h: i32,
+    widget_w: i32,
+    widget_h: i32,
+    margin: i32,
+) -> (i32, i32) {
+    let (raw_x, raw_y) = match normalize_widget_corner(corner) {
+        "top-left" => (wa_x + margin, wa_y + margin),
+        "bottom-left" => (
+            wa_x + margin,
+            wa_y + wa_h.saturating_sub(widget_h + margin).max(0),
+        ),
+        "bottom-right" => (
+            wa_x + wa_w.saturating_sub(widget_w + margin).max(0),
+            wa_y + wa_h.saturating_sub(widget_h + margin).max(0),
+        ),
+        "center" => (
+            wa_x + wa_w.saturating_sub(widget_w).max(0) / 2,
+            wa_y + wa_h.saturating_sub(widget_h).max(0) / 2,
+        ),
+        _ => (
+            wa_x + wa_w.saturating_sub(widget_w + margin).max(0),
+            wa_y + margin,
+        ),
+    };
+    clamp_widget_to_work_area(raw_x, raw_y, wa_x, wa_y, wa_w, wa_h, widget_w, widget_h)
+}
+
 #[allow(dead_code)]
 fn compute_widget_default_corner(
     wa_x: i32,
@@ -209,11 +318,7 @@ fn compute_widget_default_corner(
     widget_w: i32,
     margin: i32,
 ) -> (i32, i32) {
-    let max_x = wa_x + wa_w.saturating_sub(widget_w + margin).max(0);
-    let max_y = wa_y + wa_h.saturating_sub(margin).max(0);
-    let x = max_x.max(wa_x);
-    let y = (wa_y + margin).min(max_y).max(wa_y);
-    (x, y)
+    compute_widget_corner_position("top-right", wa_x, wa_y, wa_w, wa_h, widget_w, 0, margin)
 }
 
 #[allow(dead_code)]
@@ -291,6 +396,7 @@ pub fn detect_platform_info() -> PlatformInfo {
             display_server: "win32".to_string(),
             desktop_environment: Some("Windows".to_string()),
             supports_desktop_pin: true,
+            supports_wallpaper_layer: false,
             supports_widget_position: true,
             is_app_image: false,
         }
@@ -319,6 +425,7 @@ pub fn detect_platform_info() -> PlatformInfo {
             display_server: "cocoa".to_string(),
             desktop_environment: Some("macOS".to_string()),
             supports_desktop_pin: true,
+            supports_wallpaper_layer: true,
             supports_widget_position: true,
             is_app_image: false,
         }
@@ -330,6 +437,7 @@ pub fn detect_platform_info() -> PlatformInfo {
             display_server: "unknown".to_string(),
             desktop_environment: None,
             supports_desktop_pin: false,
+            supports_wallpaper_layer: false,
             supports_widget_position: false,
             is_app_image: false,
         }
@@ -343,6 +451,27 @@ fn widget_pos_path(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|e| format!("Failed resolving app_data_dir: {e}"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("Failed creating app_data_dir: {e}"))?;
     Ok(dir.join("widget-pos.json"))
+}
+
+fn write_widget_pos_record(app: &AppHandle, x: i32, y: i32, size_preset: Option<String>) {
+    if let Ok(path) = widget_pos_path(app) {
+        let resolved_preset = size_preset.or_else(|| {
+            std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|r| serde_json::from_str::<WidgetPosition>(&r).ok())
+                .and_then(|p| p.size_preset)
+        });
+        if let Ok(json) = serde_json::to_string(&WidgetPosition {
+            x,
+            y,
+            size_preset: resolved_preset,
+        }) {
+            let tmp = path.with_extension("json.tmp");
+            if std::fs::write(&tmp, json).is_ok() {
+                let _ = std::fs::rename(&tmp, &path);
+            }
+        }
+    }
 }
 
 pub fn save_widget_position(app: &AppHandle, x: i32, y: i32) {
@@ -363,22 +492,7 @@ pub fn save_widget_position(app: &AppHandle, x: i32, y: i32) {
         }
         *guard = Some((x, y, now));
     }
-    if let Ok(path) = widget_pos_path(app) {
-        let existing_preset = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|r| serde_json::from_str::<WidgetPosition>(&r).ok())
-            .and_then(|p| p.size_preset);
-        if let Ok(json) = serde_json::to_string(&WidgetPosition {
-            x,
-            y,
-            size_preset: existing_preset,
-        }) {
-            let tmp = path.with_extension("json.tmp");
-            if std::fs::write(&tmp, json).is_ok() {
-                let _ = std::fs::rename(&tmp, &path);
-            }
-        }
-    }
+    write_widget_pos_record(app, x, y, None);
 }
 
 pub fn flush_widget_position(app: &AppHandle, win: &WebviewWindow) {
@@ -392,42 +506,36 @@ pub fn flush_widget_position(app: &AppHandle, win: &WebviewWindow) {
         if let Ok(mut guard) = LAST_POS_WRITE.lock() {
             *guard = Some((pos.x, pos.y, Instant::now()));
         }
-        if let Ok(path) = widget_pos_path(app) {
-            let existing_preset = std::fs::read_to_string(&path)
-                .ok()
-                .and_then(|r| serde_json::from_str::<WidgetPosition>(&r).ok())
-                .and_then(|p| p.size_preset);
-            if let Ok(json) = serde_json::to_string(&WidgetPosition {
-                x: pos.x,
-                y: pos.y,
-                size_preset: existing_preset,
-            }) {
-                let tmp = path.with_extension("json.tmp");
-                if std::fs::write(&tmp, json).is_ok() {
-                    let _ = std::fs::rename(&tmp, &path);
-                }
-            }
-        }
+        write_widget_pos_record(app, pos.x, pos.y, None);
     }
 }
 
+fn resolve_target_monitor(win: &WebviewWindow) -> Option<tauri::Monitor> {
+    win.current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| win.primary_monitor().ok().flatten())
+}
+
 fn place_widget_default_corner(win: &WebviewWindow) {
-    if let Ok(Some(primary)) = win.primary_monitor() {
-        let scale = primary.scale_factor();
-        let wa = primary.work_area();
+    if let Some(target) = resolve_target_monitor(win) {
+        let scale = target.scale_factor();
+        let wa = target.work_area();
         let margin = (20.0 * scale).round() as i32;
-        let widget_w = win
+        let (widget_w, widget_h) = win
             .outer_size()
             .ok()
-            .map(|s| s.width as i32)
-            .filter(|&w| w > 0)
-            .unwrap_or_else(|| (356.0 * scale).round() as i32);
-        let (fallback_x, fallback_y) = compute_widget_default_corner(
+            .map(|s| (s.width as i32, s.height as i32))
+            .filter(|&(w, h)| w > 0 && h > 0)
+            .unwrap_or_else(|| ((356.0 * scale).round() as i32, (384.0 * scale).round() as i32));
+        let (fallback_x, fallback_y) = compute_widget_corner_position(
+            "top-right",
             wa.position.x,
             wa.position.y,
             wa.size.width as i32,
             wa.size.height as i32,
             widget_w,
+            widget_h,
             margin,
         );
         let _ = win.set_position(Position::Physical(PhysicalPosition {
@@ -435,6 +543,40 @@ fn place_widget_default_corner(win: &WebviewWindow) {
             y: fallback_y,
         }));
     }
+}
+
+pub fn apply_widget_corner(app: &AppHandle, win: &WebviewWindow, corner: &str) -> Result<(), String> {
+    if !detect_platform_info().supports_widget_position {
+        return Err("Nền tảng hiện tại không cho phép ứng dụng đặt tọa độ Widget trực tiếp.".to_string());
+    }
+    let target = resolve_target_monitor(win)
+        .ok_or_else(|| "Không xác định được màn hình hiển thị.".to_string())?;
+    let scale = target.scale_factor();
+    let wa = target.work_area();
+    let margin = (20.0 * scale).round() as i32;
+    let (widget_w, widget_h) = win
+        .outer_size()
+        .ok()
+        .map(|s| (s.width as i32, s.height as i32))
+        .filter(|&(w, h)| w > 0 && h > 0)
+        .unwrap_or_else(|| ((356.0 * scale).round() as i32, (384.0 * scale).round() as i32));
+    let (x, y) = compute_widget_corner_position(
+        corner,
+        wa.position.x,
+        wa.position.y,
+        wa.size.width as i32,
+        wa.size.height as i32,
+        widget_w,
+        widget_h,
+        margin,
+    );
+    win.set_position(Position::Physical(PhysicalPosition { x, y }))
+        .map_err(|e| format!("Không thể di chuyển Widget: {e}"))?;
+    if let Ok(mut guard) = LAST_POS_WRITE.lock() {
+        *guard = Some((x, y, Instant::now()));
+    }
+    write_widget_pos_record(app, x, y, None);
+    Ok(())
 }
 
 pub fn restore_widget_position(app: &AppHandle, win: &WebviewWindow) {
@@ -872,13 +1014,23 @@ mod linux_desktop {
 #[cfg(target_os = "macos")]
 mod macos_desktop {
     use super::*;
+    use objc2::rc::autoreleasepool;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
+    use std::ffi::CString;
     use std::os::unix::fs::PermissionsExt;
 
     #[link(name = "AppKit", kind = "framework")]
     extern "C" {}
 
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGWindowLevelForKey(key: i32) -> i32;
+    }
+
+    // CoreGraphics CGWindowLevel.h: kCGDesktopIconWindowLevelKey = 18.
+    // Querying dynamically preserves compatibility across macOS 13–26+.
+    const K_CG_DESKTOP_ICON_WINDOW_LEVEL_KEY: i32 = 18;
     const NS_NORMAL_WINDOW_LEVEL: isize = 0;
     const NS_FLOATING_WINDOW_LEVEL: isize = 3;
     const NS_COLLECTION_CAN_JOIN_ALL_SPACES: usize = 1 << 0;
@@ -886,12 +1038,42 @@ mod macos_desktop {
     const NS_COLLECTION_IGNORES_CYCLE: usize = 1 << 6;
     const NS_COLLECTION_FULL_SCREEN_AUXILIARY: usize = 1 << 8;
 
-    pub fn apply_widget_mode_internal(win: &WebviewWindow, mode: &str) {
-        let is_floating = mode == "floating";
+    pub fn apply_dark_appearance(app: &AppHandle) {
+        let _ = app.run_on_main_thread(move || {
+            autoreleasepool(|_| unsafe {
+                let ns_app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+                if ns_app.is_null() {
+                    return;
+                }
+                let Ok(name_c) = CString::new("NSAppearanceNameDarkAqua") else {
+                    return;
+                };
+                let ns_name: *mut AnyObject =
+                    msg_send![class!(NSString), stringWithUTF8String: name_c.as_ptr()];
+                if ns_name.is_null() {
+                    return;
+                }
+                let appearance: *mut AnyObject =
+                    msg_send![class!(NSAppearance), appearanceNamed: ns_name];
+                if !appearance.is_null() {
+                    let _: () = msg_send![ns_app, setAppearance: appearance];
+                }
+            });
+        });
+    }
+
+    pub fn apply_widget_state_internal(
+        win: &WebviewWindow,
+        mode: &str,
+        locked: bool,
+        edit_mode: bool,
+    ) {
+        let effective_floating = edit_mode || mode == "floating";
+        let effective_wallpaper = !edit_mode && mode == "wallpaper";
         let win_clone = win.clone();
         let _ = win.app_handle().run_on_main_thread(move || {
             let _ = win_clone.set_decorations(false);
-            let _ = win_clone.set_always_on_top(is_floating);
+            let _ = win_clone.set_always_on_top(effective_floating);
 
             let Ok(raw_ns_win) = win_clone.ns_window() else {
                 return;
@@ -901,52 +1083,49 @@ mod macos_desktop {
                 return;
             }
 
-            let level: isize = if is_floating {
+            let level: isize = if effective_floating {
                 NS_FLOATING_WINDOW_LEVEL
+            } else if effective_wallpaper {
+                // Strictly below Finder desktop icons & folders (kCGDesktopIconWindowLevel - 1).
+                let icon_level = unsafe { CGWindowLevelForKey(K_CG_DESKTOP_ICON_WINDOW_LEVEL_KEY) };
+                (icon_level.saturating_sub(1)) as isize
             } else {
                 // kCGNormalWindowLevel - 1 keeps the widget behind normal app windows while
-                // preserving full mouse/hover/keyboard focus for quick replies & VIP search.
+                // preserving full hover/video/react/reply/drag interaction directly on Desktop.
                 NS_NORMAL_WINDOW_LEVEL - 1
             };
 
-            let behavior: usize = if is_floating {
+            let behavior: usize = if effective_floating {
                 NS_COLLECTION_CAN_JOIN_ALL_SPACES
                     | NS_COLLECTION_FULL_SCREEN_AUXILIARY
                     | NS_COLLECTION_IGNORES_CYCLE
             } else {
-                // Stationary prevents Show Desktop (F11) & Sonoma wallpaper click from hiding the widget.
+                // Stationary prevents Show Desktop (F11) & wallpaper click from hiding the widget.
                 NS_COLLECTION_CAN_JOIN_ALL_SPACES
                     | NS_COLLECTION_STATIONARY
                     | NS_COLLECTION_IGNORES_CYCLE
             };
 
-            unsafe {
+            let ignores_mouse = effective_wallpaper;
+            let movable = edit_mode || (!locked && !effective_wallpaper);
+
+            autoreleasepool(|_| unsafe {
                 let _: () = msg_send![ns_win, setOpaque: false];
                 let _: () = msg_send![ns_win, setHasShadow: false];
                 let _: () = msg_send![ns_win, setHidesOnDeactivate: false];
+                let _: () = msg_send![ns_win, setIgnoresMouseEvents: ignores_mouse];
+                let _: () = msg_send![ns_win, setAcceptsMouseMovedEvents: !ignores_mouse];
+                let _: () = msg_send![ns_win, setMovable: movable];
                 let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
                 if !clear.is_null() {
                     let _: () = msg_send![ns_win, setBackgroundColor: clear];
                 }
                 let _: () = msg_send![ns_win, setLevel: level];
                 let _: () = msg_send![ns_win, setCollectionBehavior: behavior];
-            }
-        });
-    }
-
-    pub fn apply_widget_locked_internal(win: &WebviewWindow, locked: bool) {
-        let win_clone = win.clone();
-        let _ = win.app_handle().run_on_main_thread(move || {
-            let Ok(raw_ns_win) = win_clone.ns_window() else {
-                return;
-            };
-            let ns_win = raw_ns_win as *mut AnyObject;
-            if ns_win.is_null() {
-                return;
-            }
-            unsafe {
-                let _: () = msg_send![ns_win, setMovable: !locked];
-            }
+                if edit_mode {
+                    let _: () = msg_send![ns_win, orderFrontRegardless];
+                }
+            });
         });
     }
 
@@ -1047,26 +1226,97 @@ pub fn start_single_instance_listener(app: AppHandle) {
     }
 }
 
-pub fn apply_widget_mode_for_window(win: &WebviewWindow, mode: &str) {
+#[cfg(target_os = "macos")]
+pub fn apply_macos_dark_appearance(app: &AppHandle) {
+    macos_desktop::apply_dark_appearance(app);
+}
+
+pub fn apply_widget_state_for_window(
+    win: &WebviewWindow,
+    mode: &str,
+    locked: bool,
+    edit_mode: bool,
+) {
+    let effective_mode = if edit_mode {
+        "floating"
+    } else {
+        effective_widget_mode_for_platform(mode)
+    };
     #[cfg(target_os = "windows")]
-    win32_desktop::apply_widget_mode_internal(win, mode);
+    {
+        let _ = locked;
+        win32_desktop::apply_widget_mode_internal(win, effective_mode);
+    }
     #[cfg(target_os = "linux")]
-    linux_desktop::apply_widget_mode_internal(win, mode);
+    {
+        let _ = locked;
+        linux_desktop::apply_widget_mode_internal(win, effective_mode);
+    }
     #[cfg(target_os = "macos")]
-    macos_desktop::apply_widget_mode_internal(win, mode);
+    {
+        macos_desktop::apply_widget_state_internal(win, mode, locked, edit_mode);
+    }
     #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
     {
-        let _ = win.set_always_on_top(mode == "floating");
+        let _ = locked;
+        let _ = win.set_always_on_top(effective_mode == "floating");
     }
 }
 
-pub fn apply_widget_locked_for_window(win: &WebviewWindow, locked: bool) {
-    #[cfg(target_os = "macos")]
-    macos_desktop::apply_widget_locked_internal(win, locked);
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (win, locked);
+pub fn apply_widget_size_for_window(
+    app: &AppHandle,
+    state: &WidgetState,
+    win: &WebviewWindow,
+    preset: &str,
+) -> Result<String, String> {
+    let (norm, width, height) = widget_dimensions_for_preset(preset);
+    if let Ok(mut guard) = state.config.lock() {
+        guard.size_preset = norm.to_string();
     }
+    win.set_size(Size::Logical(LogicalSize { width, height }))
+        .map_err(|e| format!("Không thể thay đổi kích thước Widget: {e}"))?;
+
+    if detect_platform_info().supports_widget_position {
+        let pos_opt = win.outer_position().ok().filter(|p| p.x > -10000 && p.y > -10000);
+        if let Some(pos) = pos_opt {
+            let (mut target_x, mut target_y) = (pos.x, pos.y);
+            if let Some(monitor) = resolve_target_monitor(win) {
+                let scale = monitor.scale_factor();
+                let wa = monitor.work_area();
+                let phys_w = (width * scale).round() as i32;
+                let phys_h = (height * scale).round() as i32;
+                let clamped = clamp_widget_to_work_area(
+                    target_x,
+                    target_y,
+                    wa.position.x,
+                    wa.position.y,
+                    wa.size.width as i32,
+                    wa.size.height as i32,
+                    phys_w,
+                    phys_h,
+                );
+                target_x = clamped.0;
+                target_y = clamped.1;
+                if target_x != pos.x || target_y != pos.y {
+                    let _ = win.set_position(Position::Physical(PhysicalPosition {
+                        x: target_x,
+                        y: target_y,
+                    }));
+                }
+            }
+            if let Ok(mut guard) = LAST_POS_WRITE.lock() {
+                *guard = Some((target_x, target_y, Instant::now()));
+            }
+            write_widget_pos_record(app, target_x, target_y, Some(norm.to_string()));
+        } else {
+            write_widget_pos_record(app, 0, 0, Some(norm.to_string()));
+        }
+    } else {
+        write_widget_pos_record(app, 0, 0, Some(norm.to_string()));
+    }
+
+    apply_widget_state_for_window(win, &state.current_mode(), state.is_locked(), state.is_edit_mode());
+    Ok(norm.to_string())
 }
 
 pub fn init_widget_window(app: &AppHandle, state: &WidgetState) {
@@ -1088,9 +1338,7 @@ pub fn init_widget_window(app: &AppHandle, state: &WidgetState) {
             }
         }
         restore_widget_position(app, &win);
-        let mode = state.current_mode();
-        apply_widget_mode_for_window(&win, &mode);
-        apply_widget_locked_for_window(&win, state.is_locked());
+        apply_widget_state_for_window(&win, &state.current_mode(), state.is_locked(), state.is_edit_mode());
     }
 }
 
@@ -1137,9 +1385,17 @@ pub fn toggle_widget_window(
     if target {
         restore_widget_position(&app, &win);
         win.show().map_err(|e| e.to_string())?;
-        let mode = state.current_mode();
-        apply_widget_mode_for_window(&win, &mode);
+        apply_widget_state_for_window(
+            &win,
+            &state.current_mode(),
+            state.is_locked(),
+            state.is_edit_mode(),
+        );
     } else {
+        if state.is_edit_mode() {
+            state.set_edit_mode(false);
+            let _ = app.emit("locket:widget-edit-mode-changed", false);
+        }
         win.hide().map_err(|e| e.to_string())?;
     }
     Ok(target)
@@ -1150,21 +1406,65 @@ pub fn set_widget_mode(
     app: AppHandle,
     state: State<'_, WidgetState>,
     mode: String,
-) -> Result<(), String> {
-    let normalized = if mode == "floating" {
-        "floating".to_string()
-    } else {
-        "desktop".to_string()
-    };
-    if let Ok(mut guard) = state.config.lock() {
-        guard.mode = normalized.clone();
-    }
+) -> Result<String, String> {
+    let normalized = state.set_mode(&mode);
     let win = app
         .get_webview_window("widget")
         .ok_or_else(|| "Widget window is not registered".to_string())?;
 
-    apply_widget_mode_for_window(&win, &normalized);
-    Ok(())
+    apply_widget_state_for_window(&win, &normalized, state.is_locked(), state.is_edit_mode());
+    Ok(normalized)
+}
+
+#[tauri::command]
+pub fn get_widget_edit_mode(state: State<'_, WidgetState>) -> bool {
+    state.is_edit_mode()
+}
+
+#[tauri::command]
+pub fn set_widget_edit_mode(
+    app: AppHandle,
+    state: State<'_, WidgetState>,
+    enabled: bool,
+) -> Result<bool, String> {
+    let win = app
+        .get_webview_window("widget")
+        .ok_or_else(|| "Widget window is not registered".to_string())?;
+
+    if !enabled {
+        flush_widget_position(&app, &win);
+    }
+    let next = state.set_edit_mode(enabled);
+    if next && !win.is_visible().unwrap_or(false) {
+        restore_widget_position(&app, &win);
+        win.show().map_err(|e| e.to_string())?;
+    }
+    apply_widget_state_for_window(&win, &state.current_mode(), state.is_locked(), next);
+    let _ = app.emit("locket:widget-edit-mode-changed", next);
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn set_widget_corner(
+    app: AppHandle,
+    state: State<'_, WidgetState>,
+    corner: String,
+) -> Result<String, String> {
+    let win = app
+        .get_webview_window("widget")
+        .ok_or_else(|| "Widget window is not registered".to_string())?;
+    let normalized = normalize_widget_corner(&corner).to_string();
+    if !win.is_visible().unwrap_or(false) {
+        win.show().map_err(|e| e.to_string())?;
+    }
+    apply_widget_corner(&app, &win, &normalized)?;
+    apply_widget_state_for_window(
+        &win,
+        &state.current_mode(),
+        state.is_locked(),
+        state.is_edit_mode(),
+    );
+    Ok(normalized)
 }
 
 #[tauri::command]
@@ -1177,7 +1477,7 @@ pub fn set_widget_locked(
         guard.locked = locked;
     }
     if let Some(win) = app.get_webview_window("widget") {
-        apply_widget_locked_for_window(&win, locked);
+        apply_widget_state_for_window(&win, &state.current_mode(), locked, state.is_edit_mode());
     }
     Ok(())
 }
@@ -1188,47 +1488,10 @@ pub fn set_widget_size(
     state: State<'_, WidgetState>,
     preset: String,
 ) -> Result<String, String> {
-    let (norm, width, height) = widget_dimensions_for_preset(&preset);
-    if let Ok(mut guard) = state.config.lock() {
-        guard.size_preset = norm.to_string();
-    }
     let win = app
         .get_webview_window("widget")
         .ok_or_else(|| "Widget window is not registered".to_string())?;
-
-    win.set_size(Size::Logical(LogicalSize { width, height }))
-        .map_err(|e| format!("Không thể thay đổi kích thước Widget: {e}"))?;
-
-    // Persist size preset alongside coordinates and re-clamp to monitor bounds
-    if let Ok(path) = widget_pos_path(&app) {
-        let mut record = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|r| serde_json::from_str::<WidgetPosition>(&r).ok())
-            .unwrap_or(WidgetPosition {
-                x: 0,
-                y: 0,
-                size_preset: None,
-            });
-        if detect_platform_info().supports_widget_position {
-            if let Ok(pos) = win.outer_position() {
-                if pos.x > -10000 && pos.y > -10000 {
-                    record.x = pos.x;
-                    record.y = pos.y;
-                }
-            }
-        }
-        record.size_preset = Some(norm.to_string());
-        if let Ok(json) = serde_json::to_string(&record) {
-            let tmp = path.with_extension("json.tmp");
-            if std::fs::write(&tmp, json).is_ok() {
-                let _ = std::fs::rename(&tmp, &path);
-            }
-        }
-    }
-
-    let mode = state.current_mode();
-    apply_widget_mode_for_window(&win, &mode);
-    Ok(norm.to_string())
+    apply_widget_size_for_window(&app, &state, &win, &preset)
 }
 
 #[tauri::command]
@@ -1242,7 +1505,8 @@ pub fn set_widget_always_on_top(
     } else {
         "desktop".to_string()
     };
-    set_widget_mode(app, state, mode)
+    let _ = set_widget_mode(app, state, mode)?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -1379,6 +1643,41 @@ mod tests {
         let (x, y) = compute_widget_default_corner(0, 76, 3024, 1800, 712, 40);
         assert_eq!(x, 3024 - 712 - 40);
         assert_eq!(y, 76 + 40);
+
+        assert_eq!(
+            compute_widget_corner_position("top-left", 0, 76, 3024, 1800, 712, 768, 40),
+            (40, 116)
+        );
+        assert_eq!(
+            compute_widget_corner_position("bottom-left", 0, 76, 3024, 1800, 712, 768, 40),
+            (40, 76 + 1800 - 768 - 40)
+        );
+        assert_eq!(
+            compute_widget_corner_position("bottom-right", 0, 76, 3024, 1800, 712, 768, 40),
+            (3024 - 712 - 40, 76 + 1800 - 768 - 40)
+        );
+        assert_eq!(
+            compute_widget_corner_position("center", 0, 76, 3024, 1800, 712, 768, 40),
+            ((3024 - 712) / 2, 76 + (1800 - 768) / 2)
+        );
+    }
+
+    #[test]
+    fn clamps_resized_widget_inside_work_area_and_normalizes_modes() {
+        assert_eq!(
+            clamp_widget_to_work_area(2900, 1700, 0, 76, 3024, 1800, 864, 928),
+            (3024 - 864, 76 + 1800 - 928)
+        );
+        assert_eq!(
+            clamp_widget_to_work_area(-50, 10, 0, 76, 3024, 1800, 712, 768),
+            (0, 76)
+        );
+        assert_eq!(normalize_widget_mode("wallpaper"), "wallpaper");
+        assert_eq!(normalize_widget_mode("floating"), "floating");
+        assert_eq!(normalize_widget_mode("desktop"), "desktop");
+        assert_eq!(normalize_widget_mode("unknown"), "desktop");
+        assert_eq!(normalize_widget_corner("bottom-left"), "bottom-left");
+        assert_eq!(normalize_widget_corner("invalid"), "top-right");
     }
 
     #[test]

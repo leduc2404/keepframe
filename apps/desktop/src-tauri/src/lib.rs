@@ -101,6 +101,7 @@ pub fn run() {
             windows::start_single_instance_listener(app.handle().clone());
             #[cfg(target_os = "macos")]
             {
+                windows::apply_macos_dark_appearance(app.handle());
                 setup_macos_app_menu(app.handle())?;
                 notifications::init_macos_notification_delegate(app.handle().clone());
             }
@@ -181,6 +182,9 @@ pub fn run() {
             windows::hide_main_window,
             windows::toggle_widget_window,
             windows::set_widget_mode,
+            windows::get_widget_edit_mode,
+            windows::set_widget_edit_mode,
+            windows::set_widget_corner,
             windows::set_widget_locked,
             windows::set_widget_size,
             windows::set_widget_always_on_top,

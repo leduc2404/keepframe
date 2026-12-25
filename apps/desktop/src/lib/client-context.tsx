@@ -37,6 +37,7 @@ import {
   DesktopHttpTransport,
   DesktopSessionStore,
   type SavedAccountSummary,
+  type WidgetLayerMode,
   type WidgetSizePreset,
   broadcastAppEvent,
   disconnectChatWs,
@@ -57,7 +58,7 @@ export type AuthStatus = "booting" | "authenticated" | "unauthenticated";
 
 export type FeedLayoutMode = "split" | "gallery";
 export type AppThemePreset = "obsidian" | "graphite" | "midnight" | "noel";
-export type WidgetPinMode = "desktop" | "floating";
+export type WidgetPinMode = WidgetLayerMode;
 export type WidgetFrameTheme = "obsidian" | "polaroid" | "ambient";
 export type WidgetIdleOpacity = 100 | 85 | 70;
 
@@ -151,10 +152,11 @@ function loadInitialSettings(): AppSettings {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<AppSettings>;
       const mode: WidgetPinMode =
-        parsed.widgetMode === "floating" ||
-        (parsed.widgetMode === undefined && parsed.widgetAlwaysOnTop === true)
-          ? "floating"
-          : "desktop";
+        parsed.widgetMode === "floating" || parsed.widgetMode === "wallpaper"
+          ? parsed.widgetMode
+          : parsed.widgetMode === undefined && parsed.widgetAlwaysOnTop === true
+            ? "floating"
+            : "desktop";
       const feedLayout: FeedLayoutMode = parsed.feedLayout === "gallery" ? "gallery" : "split";
       return {
         pollIntervalSec: typeof parsed.pollIntervalSec === "number" ? parsed.pollIntervalSec : 45,
@@ -712,6 +714,8 @@ export function LocketProvider({ children }: { children: ReactNode }) {
     let unsubFriends: (() => void) | undefined;
     let unsubSettings: (() => void) | undefined;
     let unsubTrayLock: (() => void) | undefined;
+    let unsubTrayMode: (() => void) | undefined;
+    let unsubTraySize: (() => void) | undefined;
 
     void subscribeAppEvent<{ uid: string | null }>("locket:auth-changed", (payload) => {
       if (payload.uid !== uidRef.current) {
@@ -799,6 +803,24 @@ export function LocketProvider({ children }: { children: ReactNode }) {
       else unsubTrayLock = fn;
     });
 
+    void subscribeAppEvent<string>("locket:widget-mode-changed", (mode) => {
+      if (mode === "wallpaper" || mode === "desktop" || mode === "floating") {
+        updateSettings({ widgetMode: mode });
+      }
+    }).then((fn) => {
+      if (disposed) fn();
+      else unsubTrayMode = fn;
+    });
+
+    void subscribeAppEvent<string>("locket:widget-size-changed", (size) => {
+      if (size === "sm" || size === "md" || size === "lg") {
+        updateSettings({ widgetSize: size });
+      }
+    }).then((fn) => {
+      if (disposed) fn();
+      else unsubTraySize = fn;
+    });
+
     return () => {
       disposed = true;
       unsubAuth?.();
@@ -806,6 +828,8 @@ export function LocketProvider({ children }: { children: ReactNode }) {
       unsubFriends?.();
       unsubSettings?.();
       unsubTrayLock?.();
+      unsubTrayMode?.();
+      unsubTraySize?.();
     };
   }, [refreshSessionAndBootstrap, updateSettings]);
 
