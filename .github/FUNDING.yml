@@ -1,2 +1,3 @@
-# Enable the Sponsor button on GitHub pointing to lduc.tech/sponsor (VietQR & Crypto BEP20)
+# Enable the Sponsor button on GitHub with both GitHub Sponsors & lduc.tech (VietQR + Crypto BEP20)
+github: [leduc2404]
 custom: ['https://lduc.tech/sponsor']
