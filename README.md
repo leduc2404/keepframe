@@ -33,15 +33,19 @@
 <br />
 
 <p align="center">
-  <img src="./docs/assets/feed-preview.jpg" alt="Keepframe main desktop feed" width="92%" />
+  <a href="https://lduc.tech/download/keepframe" title="Try Keepframe interactively on lduc.tech">
+    <img src="./docs/assets/feed-preview.png" alt="Keepframe main desktop feed" width="92%" />
+  </a>
 </p>
 
 <p align="center">
-  <img src="./docs/assets/widget-preview.png" alt="Keepframe Desktop Widget 2.0" width="360" />
+  <a href="https://lduc.tech/download/keepframe" title="Try Desktop Widget 2.0 interactively on lduc.tech">
+    <img src="./docs/assets/widget-preview.png" alt="Keepframe Desktop Widget 2.0" width="360" />
+  </a>
 </p>
 
 <p align="center">
-  <sub>Main desktop feed (top) &amp; Desktop Widget pinned on wallpaper with quick reactions and inline reply (bottom).</sub>
+  <sub>Main desktop feed (top) &amp; Desktop Widget 2.0 (bottom) — <a href="https://lduc.tech/download/keepframe"><strong>try the interactive preview live on lduc.tech ↗</strong></a></sub>
 </p>
 
 ---
