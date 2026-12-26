@@ -34,13 +34,21 @@
 
 <p align="center">
   <a href="https://lduc.tech/download/keepframe" title="Trải nghiệm Keepframe trực tiếp trên lduc.tech">
-    <img src="./docs/assets/feed-preview.png" alt="Giao diện bảng tin Keepframe" width="92%" />
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/feed-preview-dark.png" />
+      <source media="(prefers-color-scheme: light)" srcset="./docs/assets/feed-preview-light.png" />
+      <img src="./docs/assets/feed-preview-dark.png" alt="Giao diện bảng tin Keepframe" width="92%" />
+    </picture>
   </a>
 </p>
 
 <p align="center">
   <a href="https://lduc.tech/download/keepframe" title="Dùng thử Desktop Widget 2.0 trên lduc.tech">
-    <img src="./docs/assets/widget-preview.png" alt="Keepframe Desktop Widget 2.0" width="360" />
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/widget-preview-dark.png" />
+      <source media="(prefers-color-scheme: light)" srcset="./docs/assets/widget-preview-light.png" />
+      <img src="./docs/assets/widget-preview-dark.png" alt="Keepframe Desktop Widget 2.0" width="360" />
+    </picture>
   </a>
 </p>
 
