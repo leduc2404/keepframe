@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://lduc.tech/download/keepframe"><img src="https://img.shields.io/github/v/release/leduc2404/keepframe?style=flat-square&color=F5B700&label=Release" alt="Latest Release" /></a>
+  <a href="https://github.com/leduc2404/keepframe/releases/latest"><img src="https://img.shields.io/github/v/release/leduc2404/keepframe?style=flat-square&color=F5B700&label=Release" alt="Latest Release" /></a>
   <a href="https://github.com/leduc2404/keepframe/actions/workflows/ci.yml"><img src="https://github.com/leduc2404/keepframe/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-F5B700.svg?style=flat-square" alt="MIT License" /></a>
   <a href="https://v2.tauri.app"><img src="https://img.shields.io/badge/Tauri-v2-24C8DB.svg?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2" /></a>
@@ -17,6 +17,7 @@
   <a href="#download"><img src="https://img.shields.io/badge/Windows-3.9_MB-0078D6.svg?style=flat-square&logo=windows&logoColor=white" alt="Windows" /></a>
   <a href="#download"><img src="https://img.shields.io/badge/Ubuntu-22.04%2B-E95420.svg?style=flat-square&logo=ubuntu&logoColor=white" alt="Ubuntu" /></a>
   <a href="#download"><img src="https://img.shields.io/badge/macOS-13.3%2B-000000.svg?style=flat-square&logo=apple&logoColor=white" alt="macOS" /></a>
+  <a href="https://lduc.tech/sponsor"><img src="https://img.shields.io/badge/Sponsor-Buy_me_a_coffee-FF9E1B?style=flat-square&logo=buymeacoffee&logoColor=white" alt="Sponsor Keepframe" /></a>
 </p>
 
 <p align="center">
@@ -163,4 +164,4 @@ bun run --cwd apps/desktop tauri:build                         # Build installer
 
 ## License
 
-[MIT](./LICENSE) © [Lê Đức](https://leducisme.cv) — If you find Keepframe useful, consider leaving a ⭐.
+[MIT](./LICENSE) © [Lê Đức](https://lduc.tech) — If you find Keepframe useful, consider leaving a ⭐ or **[buying me a coffee ☕](https://lduc.tech/sponsor)** (VietQR / Crypto BEP20).

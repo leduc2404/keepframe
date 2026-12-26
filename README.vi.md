@@ -17,6 +17,7 @@
   <a href="#tải-về"><img src="https://img.shields.io/badge/Windows-3.9_MB-0078D6.svg?style=flat-square&logo=windows&logoColor=white" alt="Windows" /></a>
   <a href="#tải-về"><img src="https://img.shields.io/badge/Ubuntu-22.04%2B-E95420.svg?style=flat-square&logo=ubuntu&logoColor=white" alt="Ubuntu" /></a>
   <a href="#tải-về"><img src="https://img.shields.io/badge/macOS-13.3%2B-000000.svg?style=flat-square&logo=apple&logoColor=white" alt="macOS" /></a>
+  <a href="https://lduc.tech/sponsor"><img src="https://img.shields.io/badge/Ủng_hộ-Mời_cà_phê-FF9E1B?style=flat-square&logo=buymeacoffee&logoColor=white" alt="Ủng hộ Keepframe" /></a>
 </p>
 
 <p align="center">
@@ -170,4 +171,4 @@ bun run --cwd apps/desktop tauri:build                         # Đóng gói b�
 
 ## Giấy phép
 
-[MIT](./LICENSE) © [Lê Đức](https://leducisme.cv) — Nếu thấy hữu ích, tặng dự án một ⭐ nhé.
+[MIT](./LICENSE) © [Lê Đức](https://lduc.tech) — Nếu thấy hữu ích, tặng dự án một ⭐ hoặc **[mời mình ly cà phê ☕](https://lduc.tech/sponsor)** (VietQR / Crypto BEP20) nhé.
