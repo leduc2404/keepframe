@@ -26,7 +26,8 @@
   <a href="./docs/PROTOCOL.md">Protocol</a> ·
   <a href="./docs/SETUP_API_KEY.md">API Key Setup</a> ·
   <a href="./SECURITY.md">Security</a> ·
-  <a href="https://github.com/leduc2404/keepframe/releases/latest"><strong>Download</strong></a>
+  <a href="https://lduc.tech/download/keepframe"><strong>Website &amp; Download</strong></a> ·
+  <a href="https://github.com/leduc2404/keepframe/releases/latest">GitHub Releases</a>
 </p>
 
 <br />
@@ -36,7 +37,7 @@
 </p>
 
 <p align="center">
-  <img src="./docs/assets/widget-preview.jpg" alt="Keepframe Desktop Widget 2.0" width="380" />
+  <img src="./docs/assets/widget-preview.png" alt="Keepframe Desktop Widget 2.0" width="360" />
 </p>
 
 <p align="center">
@@ -57,6 +58,8 @@
 ---
 
 ## Download
+
+> **Easy download &amp; step-by-step macOS / Windows guides:** **[lduc.tech/download/keepframe](https://lduc.tech/download/keepframe)**
 
 ### Windows 10 / 11 (x64)
 

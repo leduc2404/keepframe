@@ -26,7 +26,8 @@
   <a href="./docs/PROTOCOL.md">Giao thức</a> ·
   <a href="./docs/SETUP_API_KEY.md">Hướng dẫn API Key</a> ·
   <a href="./SECURITY.md">Bảo mật</a> ·
-  <a href="https://github.com/leduc2404/keepframe/releases/latest"><strong>Tải về</strong></a>
+  <a href="https://lduc.tech/download/keepframe"><strong>Trang tải về</strong></a> ·
+  <a href="https://github.com/leduc2404/keepframe/releases/latest">GitHub Releases</a>
 </p>
 
 <br />
@@ -36,7 +37,7 @@
 </p>
 
 <p align="center">
-  <img src="./docs/assets/widget-preview.jpg" alt="Keepframe Desktop Widget 2.0" width="380" />
+  <img src="./docs/assets/widget-preview.png" alt="Keepframe Desktop Widget 2.0" width="360" />
 </p>
 
 <p align="center">
@@ -57,6 +58,8 @@
 ---
 
 ## Tải về
+
+> **Trang tải nhanh &amp; hướng dẫn từng bước cho MacBook / Windows:** **[lduc.tech/download/keepframe](https://lduc.tech/download/keepframe)**
 
 ### Windows 10 / 11 (x64)
 
